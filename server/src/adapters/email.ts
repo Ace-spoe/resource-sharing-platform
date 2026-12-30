@@ -6,6 +6,7 @@ export interface EmailMessage {
 }
 
 export interface EmailAdapter {
+  readonly enabled?: boolean;
   sendEmail(message: EmailMessage): Promise<void>;
 }
 
@@ -50,6 +51,15 @@ function sanitizeErrorDetail(detail: string, secret: string): string {
   const withoutSecret = secret ? detail.replaceAll(secret, "[redacted]") : detail;
   const compact = withoutSecret.replace(/\s+/g, " ").trim();
   return compact.length > 300 ? `${compact.slice(0, 300)}...` : compact;
+}
+
+export function createManualEmailAdapter(): EmailAdapter {
+  return {
+    enabled: false,
+    async sendEmail(_message: EmailMessage): Promise<void> {
+      // Intentional no-op: manual verification mode never sends or logs codes.
+    },
+  };
 }
 
 export function createConsoleEmailAdapter(): EmailAdapter {

@@ -4,6 +4,7 @@ import {
   createBrevoEmailAdapter,
   createConsoleEmailAdapter,
   createGmailApiEmailAdapter,
+  createManualEmailAdapter,
   createResendEmailAdapter,
   type EmailAdapter,
 } from "./adapters/email";
@@ -73,6 +74,9 @@ function createLazyStorageAdapter(): StorageAdapter {
 }
 
 function createDefaultEmailAdapter(): EmailAdapter {
+  if (env.emailMode === "manual" || env.emailMode === "disabled") {
+    return createManualEmailAdapter();
+  }
   if (
     env.gmailClientId &&
     env.gmailClientSecret &&
@@ -103,7 +107,7 @@ function createDefaultEmailAdapter(): EmailAdapter {
   }
   if (env.nodeEnv === "production") {
     throw new Error(
-      "Configure GMAIL_CLIENT_ID/GMAIL_CLIENT_SECRET/GMAIL_REFRESH_TOKEN/GMAIL_SENDER_EMAIL (or RESEND_* or BREVO_*) in production to send verification emails."
+      "Configure GMAIL_CLIENT_ID/GMAIL_CLIENT_SECRET/GMAIL_REFRESH_TOKEN/GMAIL_SENDER_EMAIL (or RESEND_* or BREVO_*), or set EMAIL_MODE=manual in production to allow Admin manual verification without sending emails."
     );
   }
   return createConsoleEmailAdapter();

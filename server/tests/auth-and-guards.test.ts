@@ -286,6 +286,7 @@ describe("createApp integration", () => {
           resourceTags: {
             some: {
               resource: {
+                verificationStatus: { not: "taken_down" },
                 courseId: COURSE_ID,
                 resourceType: "notes",
                 tags: { some: { tag: { name: "midterm" } } },
@@ -293,6 +294,15 @@ describe("createApp integration", () => {
             },
           },
         }
+      );
+
+      assert.equal(
+        (await fetch(`${baseUrl}/api/tags?course=not-a-uuid`)).status,
+        400
+      );
+      assert.equal(
+        (await fetch(`${baseUrl}/api/tags?type=bogus`)).status,
+        400
       );
 
       const token = jwt.sign({ id: "u1", role: "student" }, TEST_SECRET, {

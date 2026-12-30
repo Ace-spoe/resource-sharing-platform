@@ -19,9 +19,6 @@ import type {
 import { Banner, Button, SelectField, TextAreaField, TextField } from "./ui";
 
 export interface EditableResource extends StudyResource {
-  originalFilename?: string | null;
-  avgRating?: number | null;
-  uploader?: { id: string; name: string | null } | null;
   verifiedBy?: { id: string; name: string | null } | null;
   takenDownBy?: { id: string; name: string | null } | null;
   takenDownAt?: string | null;

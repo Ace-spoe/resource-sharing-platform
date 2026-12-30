@@ -15,7 +15,10 @@ const VerifyEmailPage = () => {
   const [resending, setResending] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [error, setError] = useState<string | null>(null);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const [statusNotice, setStatusNotice] = useState<{
+    tone: "success" | "warning";
+    message: string;
+  } | null>(null);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -36,7 +39,7 @@ const VerifyEmailPage = () => {
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError(null);
-    setStatusMessage(null);
+    setStatusNotice(null);
 
     if (code.length !== 6) {
       setError("Enter all 6 digits from your verification email.");
@@ -46,7 +49,10 @@ const VerifyEmailPage = () => {
     setSubmitting(true);
     try {
       await verifyEmail(code);
-      setStatusMessage("Email verified. You can now upload, rate, and report.");
+      setStatusNotice({
+        tone: "success",
+        message: "Email verified. You can now upload, rate, and report.",
+      });
     } catch (err) {
       setError(
         err instanceof Error
@@ -63,13 +69,25 @@ const VerifyEmailPage = () => {
 
     setResending(true);
     setError(null);
-    setStatusMessage(null);
+    setStatusNotice(null);
     try {
-      const msg = await resendVerification();
+      const result = await resendVerification();
       setCooldown(RESEND_COOLDOWN_SECONDS);
-      setStatusMessage(
-        msg ?? "A fresh 6-digit verification code has been sent to your inbox."
-      );
+      if (result.emailSent) {
+        setStatusNotice({
+          tone: "success",
+          message:
+            result.message ??
+            "A fresh 6-digit verification code has been sent to your inbox.",
+        });
+      } else {
+        setStatusNotice({
+          tone: "warning",
+          message:
+            result.message ??
+            "A new verification code was generated, but we could not deliver the email right now. Please try again shortly or ask an Admin for manual verification.",
+        });
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -188,9 +206,12 @@ const VerifyEmailPage = () => {
             </Banner>
           ) : null}
 
-          {statusMessage ? (
-            <Banner tone="success" role="status">
-              <p>{statusMessage}</p>
+          {statusNotice ? (
+            <Banner
+              tone={statusNotice.tone}
+              role={statusNotice.tone === "warning" ? "alert" : "status"}
+            >
+              <p>{statusNotice.message}</p>
             </Banner>
           ) : null}
 

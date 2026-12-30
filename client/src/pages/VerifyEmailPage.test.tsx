@@ -140,4 +140,36 @@ describe("VerifyEmailPage", () => {
     const resendCall = fetchSpy.mock.calls[1];
     expect(resendCall[0]).toMatch(/\/api\/auth\/resend-verification$/);
   });
+
+  it("shows a warning alert when resendVerification returns emailSent: false", async () => {
+    const user = userEvent.setup({ delay: null });
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ success: true, data: unverifiedUser }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            success: true,
+            message: "Code generated, but email delivery failed.",
+            data: { emailSent: false },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+    renderWithAuth();
+
+    const resendBtn = await screen.findByRole("button", { name: /resend code/i });
+    await user.click(resendBtn);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      /code generated, but email delivery failed\./i
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
 });

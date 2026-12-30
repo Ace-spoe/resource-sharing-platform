@@ -290,12 +290,20 @@ export interface ResourceInput {
   uploader: ResourceUserRef | null;
   verifiedBy?: ResourceUserRef | null;
   publicId?: string | null;
+  avgRating?: number | string | { toString(): string } | null;
   [key: string]: unknown;
 }
 
 export function formatResource<T extends ResourceInput>(resource: T) {
-  const { publicId: _hiddenPublicId, tags, course, uploader, verifiedBy, ...rest } =
-    resource;
+  const {
+    publicId: _hiddenPublicId,
+    avgRating,
+    tags,
+    course,
+    uploader,
+    verifiedBy,
+    ...rest
+  } = resource;
 
   const formattedCourse: {
     id: string;
@@ -318,6 +326,7 @@ export function formatResource<T extends ResourceInput>(resource: T) {
 
   return {
     ...rest,
+    avgRating: Number(avgRating ?? 0),
     tags: tags.map((rt) => rt.tag.name),
     course: formattedCourse,
     uploader: uploader ? { id: uploader.id, name: uploader.name } : null,

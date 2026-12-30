@@ -181,6 +181,14 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
         return;
       }
 
+      if (existing.status === "resolved" || existing.status === "dismissed") {
+        res.status(409).json({
+          success: false,
+          message: `Report has already been ${existing.status}`,
+        });
+        return;
+      }
+
       const updated = await prisma.report.update({
         where: { id },
         data: {

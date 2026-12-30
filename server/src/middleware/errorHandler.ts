@@ -45,7 +45,7 @@ const errorHandler: ErrorRequestHandler = (
   if (err.code === "P2003") {
     response.status(400).json({
       success: false,
-      message: "A referenced record does not exist (check courseId)",
+      message: "A referenced record does not exist.",
     });
     return;
   }

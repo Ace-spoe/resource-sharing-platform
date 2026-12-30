@@ -37,6 +37,7 @@ import type {
   Semester,
   TagItem,
 } from "../types/api";
+import { formatFileSize } from "../utils/archive";
 
 const RESOURCE_TYPE_LABELS: Record<ResourceType, string> = {
   past_exam: "Past exam",
@@ -58,15 +59,6 @@ const EXAM_TYPE_LABELS: Record<ExamType, string> = {
   assignment: "Assignment",
   other: "Other",
 };
-
-function formatFileSize(bytes?: number | null): string | null {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  const mb = kb / 1024;
-  return `${mb.toFixed(1)} MB`;
-}
 
 function formatDate(iso?: string | null): string | null {
   if (!iso) return null;
@@ -135,6 +127,7 @@ export function ResourceDetailPage() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const [actionBusy, setActionBusy] = useState<string | null>(null);
+  const [downloadingFile, setDownloadingFile] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<{
     tone: "success" | "error";
     message: string;
@@ -335,6 +328,45 @@ export function ResourceDetailPage() {
     }
   };
 
+  const handleAuthenticatedDownload = async () => {
+    if (!resource) return;
+    setActionFeedback(null);
+    setDownloadingFile(true);
+    const fallbackUrl = isSafeHttpOrRelativeUrl(resource.fileUrl)
+      ? resource.fileUrl
+      : null;
+    try {
+      const res = await apiClient<
+        ApiEnvelope<{ url: string; filename?: string }> | { url: string; filename?: string }
+      >(`/resources/${encodeURIComponent(resource.id)}/download?format=json`);
+      const payload =
+        "data" in res && res.data
+          ? res.data
+          : (res as { url: string; filename?: string });
+      const targetUrl = isSafeHttpOrRelativeUrl(payload?.url)
+        ? payload.url
+        : fallbackUrl;
+      if (!targetUrl) {
+        throw new Error("Download URL is unavailable for this file.");
+      }
+      window.open(targetUrl, "_blank", "noopener,noreferrer");
+    } catch (err) {
+      if (fallbackUrl) {
+        window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      } else {
+        setActionFeedback({
+          tone: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not download this Study Resource.",
+        });
+      }
+    } finally {
+      setDownloadingFile(false);
+    }
+  };
+
   const handleRatingSummaryChange = useCallback(
     ({ avgRating, ratingCount }: { avgRating: number; ratingCount: number }) => {
       setResource((prev) =>
@@ -497,23 +529,49 @@ export function ResourceDetailPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 border-t border-border pt-4">
-          <a
-            href={downloadUrl}
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
-          >
-            <Download className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-            <span>Download</span>
-          </a>
+          {resource.verificationStatus === "taken_down" ? (
+            <>
+              <button
+                type="button"
+                disabled={downloadingFile}
+                onClick={() => void handleAuthenticatedDownload()}
+                className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover disabled:opacity-60"
+              >
+                <Download className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                <span>{downloadingFile ? "Downloading..." : "Download"}</span>
+              </button>
 
-          <a
-            href={openFileUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
-          >
-            <ExternalLink className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
-            <span>Open file</span>
-          </a>
+              <button
+                type="button"
+                disabled={downloadingFile}
+                onClick={() => void handleAuthenticatedDownload()}
+                className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle disabled:opacity-60"
+              >
+                <ExternalLink className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                <span>Open file</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <a
+                href={downloadUrl}
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
+              >
+                <Download className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                <span>Download</span>
+              </a>
+
+              <a
+                href={openFileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
+              >
+                <ExternalLink className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                <span>Open file</span>
+              </a>
+            </>
+          )}
 
           {resource.verificationStatus !== "taken_down" ? (
             user && isVerified ? (
@@ -769,7 +827,7 @@ export function ResourceDetailPage() {
           <div className="space-y-1">
             <dt className="text-xs font-medium text-ink-muted">Uploaded by</dt>
             <dd className="text-sm text-ink">
-              {uploaderName || "Community member"}
+              {uploaderName || "Student"}
               {createdDate ? (
                 <span className="block text-xs text-ink-muted tabular-nums">
                   {createdDate}
@@ -820,6 +878,7 @@ export function ResourceDetailPage() {
         fileName={fileName}
         mimeType={resource.mimeType}
         fileSize={resource.fileSize}
+        isTakenDown={resource.verificationStatus === "taken_down"}
       />
 
       {resource.verificationStatus !== "taken_down" ? (

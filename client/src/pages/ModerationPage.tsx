@@ -42,6 +42,7 @@ import type {
   Semester,
   StudyResource,
 } from "../types/api";
+import { formatFileSize } from "../utils/archive";
 
 type ModerationTab = "unverified" | "reports" | "alumni" | "taken_down";
 
@@ -50,7 +51,6 @@ interface RawDepartmentJoin {
 }
 
 interface QueueResource extends Omit<StudyResource, "course"> {
-  uploader?: { id: string; name: string | null } | null;
   takenDownBy?: { id: string; name: string | null } | null;
   takenDownAt?: string | null;
   _count?: { reports?: number };
@@ -72,11 +72,6 @@ interface QueueResponseData {
   tab: string;
   scopes?: QueueScopesPayload;
   items: QueueResource[];
-}
-
-interface QueueAlumniRequest extends AlumniRequest {
-  name?: string;
-  email?: string;
 }
 
 const RESOURCE_TYPE_LABELS: Record<ResourceType, string> = {
@@ -109,13 +104,6 @@ function formatDate(value?: string | null): string {
     month: "short",
     day: "numeric",
   });
-}
-
-function formatFileSize(bytes?: number | null): string | null {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return null;
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function extractDepartments(
@@ -188,7 +176,7 @@ const ModerationPage = () => {
   const [queueScopes, setQueueScopes] = useState<ModeratorScope[]>([]);
   const [unverifiedItems, setUnverifiedItems] = useState<QueueResource[]>([]);
   const [reports, setReports] = useState<Report[]>([]);
-  const [alumniRequests, setAlumniRequests] = useState<QueueAlumniRequest[]>([]);
+  const [alumniRequests, setAlumniRequests] = useState<AlumniRequest[]>([]);
   const [takenDownItems, setTakenDownItems] = useState<QueueResource[]>([]);
 
   const [loadingTab, setLoadingTab] = useState(false);
@@ -242,7 +230,7 @@ const ModerationPage = () => {
           setReports(extractList(res));
         } else if (tab === "alumni") {
           const res = await apiClient<
-            ApiEnvelope<QueueAlumniRequest[]> | QueueAlumniRequest[]
+            ApiEnvelope<AlumniRequest[]> | AlumniRequest[]
           >("/alumni-requests?status=pending");
           setAlumniRequests(extractList(res));
         } else if (tab === "taken_down" && isAdmin) {
@@ -427,7 +415,7 @@ const ModerationPage = () => {
     }
   };
 
-  const handleApproveAlumni = async (request: QueueAlumniRequest) => {
+  const handleApproveAlumni = async (request: AlumniRequest) => {
     const displayName = request.name ?? request.user?.name ?? "Applicant";
     setBusyKey(`alumni-approve:${request.id}`);
     setNotice(null);
@@ -454,7 +442,7 @@ const ModerationPage = () => {
     }
   };
 
-  const handleRejectAlumni = async (request: QueueAlumniRequest) => {
+  const handleRejectAlumni = async (request: AlumniRequest) => {
     const displayName = request.name ?? request.user?.name ?? "Applicant";
     const trimmedNote = rejectNote.trim();
     setBusyKey(`alumni-reject:${request.id}`);
@@ -716,6 +704,7 @@ const ModerationPage = () => {
                 const courseDepts = extractDepartments(item.course?.departments);
                 const uploaderName =
                   item.uploadedBy?.name ?? item.uploader?.name ?? "Unknown Student";
+                const fileName = item.originalFilename ?? item.fileName;
                 const fileSize = formatFileSize(item.fileSize);
                 const isTakedownOpen = takedownTargetId === item.id;
                 const isBusy =
@@ -779,11 +768,11 @@ const ModerationPage = () => {
                             <dt className="text-ink-muted">Date:</dt>
                             <dd>{formatDate(item.createdAt)}</dd>
                           </div>
-                          {item.fileName ? (
+                          {fileName ? (
                             <div className="inline-flex gap-1">
                               <dt className="text-ink-muted">File:</dt>
                               <dd className="truncate max-w-52">
-                                {item.fileName}
+                                {fileName}
                                 {fileSize ? ` (${fileSize})` : ""}
                               </dd>
                             </div>

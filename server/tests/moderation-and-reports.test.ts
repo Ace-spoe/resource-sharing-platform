@@ -99,6 +99,8 @@ interface ResourceRow {
   title: string;
   courseId: string;
   uploaderId: string | null;
+  publicId: string | null;
+  contentHash: string | null;
   verificationStatus: VerificationStatus;
   verifiedById: string | null;
   verifiedAt: Date | null;
@@ -227,6 +229,8 @@ function createFakeState() {
       title: "CSC101 Midterm 2025",
       courseId: IDS.courseCs101,
       uploaderId: IDS.studentVerified,
+      publicId: "secret-pub-1",
+      contentHash: "secret-hash-1",
       verificationStatus: "unverified",
       verifiedById: null,
       verifiedAt: null,
@@ -240,6 +244,8 @@ function createFakeState() {
       title: "CSC201 Notes",
       courseId: IDS.courseCs201,
       uploaderId: IDS.studentVerified,
+      publicId: "secret-pub-2",
+      contentHash: "secret-hash-2",
       verificationStatus: "unverified",
       verifiedById: null,
       verifiedAt: null,
@@ -253,6 +259,8 @@ function createFakeState() {
       title: "MTH101 Final 2024",
       courseId: IDS.courseMath101,
       uploaderId: IDS.studentVerified,
+      publicId: "secret-pub-3",
+      contentHash: "secret-hash-3",
       verificationStatus: "unverified",
       verifiedById: null,
       verifiedAt: null,
@@ -266,6 +274,8 @@ function createFakeState() {
       title: "CSC101 Copyrighted Scan",
       courseId: IDS.courseCs101,
       uploaderId: IDS.studentVerified,
+      publicId: "secret-pub-4",
+      contentHash: "secret-hash-4",
       verificationStatus: "taken_down",
       verifiedById: null,
       verifiedAt: null,
@@ -340,7 +350,10 @@ function createFakeState() {
     };
   }
 
-  function hydrateResource(resource: ResourceRow) {
+  function hydrateResource(
+    resource: ResourceRow,
+    omit?: { publicId?: boolean; contentHash?: boolean }
+  ) {
     const course = courses.find((c) => c.id === resource.courseId)!;
     const linkedDepts = courseDepartments
       .filter((cd) => cd.courseId === course.id)
@@ -358,7 +371,7 @@ function createFakeState() {
       ? users.find((u) => u.id === resource.takenDownById) ?? null
       : null;
 
-    return {
+    const result: Record<string, unknown> = {
       ...resource,
       course: {
         id: course.id,
@@ -375,6 +388,9 @@ function createFakeState() {
         reports: reports.filter((r) => r.resourceId === resource.id).length,
       },
     };
+    if (omit?.publicId) delete result.publicId;
+    if (omit?.contentHash) delete result.contentHash;
+    return result;
   }
 
   function hydrateReport(report: ReportRow) {
@@ -573,24 +589,31 @@ function createFakeState() {
       },
     },
     resource: {
-      findUnique: async (args: { where: { id: string } }) => {
+      findUnique: async (args: {
+        where: { id: string };
+        omit?: { publicId?: boolean; contentHash?: boolean };
+      }) => {
         const resource = resources.find((r) => r.id === args.where.id);
-        return resource ? hydrateResource(resource) : null;
+        return resource ? hydrateResource(resource, args.omit) : null;
       },
-      findMany: async (args?: { where?: Record<string, unknown> }) =>
+      findMany: async (args?: {
+        where?: Record<string, unknown>;
+        omit?: { publicId?: boolean; contentHash?: boolean };
+      }) =>
         resources
           .filter((r) => matchesResourceWhere(r, args?.where))
-          .map(hydrateResource),
+          .map((r) => hydrateResource(r, args?.omit)),
       update: async (args: {
         where: { id: string };
         data: Partial<ResourceRow>;
+        omit?: { publicId?: boolean; contentHash?: boolean };
       }) => {
         const resource = resources.find((r) => r.id === args.where.id);
         if (!resource) {
           throw Object.assign(new Error("Not found"), { code: "P2025" });
         }
         Object.assign(resource, args.data);
-        return hydrateResource(resource);
+        return hydrateResource(resource, args.omit);
       },
     },
     report: {
@@ -1133,6 +1156,8 @@ describe("verification, takedown, restore, and reports API", () => {
       assert.equal(verifyCsJson.data.verificationStatus, "verified");
       assert.equal(verifyCsJson.data.verifiedById, IDS.modCsCourse);
       assert.ok(verifyCsJson.data.verifiedAt);
+      assert.equal("publicId" in verifyCsJson.data, false);
+      assert.equal("contentHash" in verifyCsJson.data, false);
 
       // In-scope department moderator verifies MTH101 resource
       const verifyMath = await fetch(
@@ -1227,6 +1252,26 @@ describe("verification, takedown, restore, and reports API", () => {
       );
       assert.equal(takedownJson.data.takenDownById, IDS.admin);
       assert.ok(takedownJson.data.takenDownAt);
+      assert.equal("publicId" in takedownJson.data, false);
+      assert.equal("contentHash" in takedownJson.data, false);
+
+      // Taking down an already taken_down resource -> 409
+      assert.equal(
+        (
+          await fetch(
+            `${baseUrl}/api/resources/${IDS.resCs201Unverified}/takedown`,
+            {
+              method: "POST",
+              headers: {
+                ...authHeader(IDS.admin, "admin"),
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ reason: "Duplicate takedown" }),
+            }
+          )
+        ).status,
+        409
+      );
 
       // Moderator cannot restore -> 403
       assert.equal(
@@ -1263,6 +1308,8 @@ describe("verification, takedown, restore, and reports API", () => {
       assert.equal(restoreJson.data.takedownReason, null);
       assert.equal(restoreJson.data.takenDownById, null);
       assert.equal(restoreJson.data.takenDownAt, null);
+      assert.equal("publicId" in restoreJson.data, false);
+      assert.equal("contentHash" in restoreJson.data, false);
 
       // Restoring non-taken-down resource -> 409
       assert.equal(
@@ -1404,6 +1451,8 @@ describe("verification, takedown, restore, and reports API", () => {
         csQueue.data.items.map((item) => item.id),
         [IDS.resCs101Unverified]
       );
+      assert.equal("publicId" in csQueue.data.items[0], false);
+      assert.equal("contentHash" in csQueue.data.items[0], false);
 
       // Unverified queue for dept-scoped mod -> only MTH101
       const mathQueueRes = await fetch(
@@ -1453,6 +1502,8 @@ describe("verification, takedown, restore, and reports API", () => {
         adminTd.data.items.map((item) => item.id),
         [IDS.resCs101TakenDown]
       );
+      assert.equal("publicId" in adminTd.data.items[0], false);
+      assert.equal("contentHash" in adminTd.data.items[0], false);
 
       // Reports tab scoped for moderator
       const modReportsQueueRes = await fetch(
@@ -1546,6 +1597,21 @@ describe("verification, takedown, restore, and reports API", () => {
         "Replaced with clearer scan"
       );
       assert.ok(resolveJson.data.resolvedAt);
+
+      // Re-resolving already resolved report -> 409
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/reports/${IDS.reportMath101Open}`, {
+            method: "PATCH",
+            headers: {
+              ...authHeader(IDS.modMathDept, "moderator"),
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ status: "dismissed" }),
+          })
+        ).status,
+        409
+      );
 
       // Missing report -> 404
       assert.equal(

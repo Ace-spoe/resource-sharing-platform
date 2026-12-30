@@ -28,6 +28,7 @@ import type {
   Semester,
   StudyResource,
 } from "../types/api";
+import { formatFileSize } from "../utils/archive";
 
 const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024;
 
@@ -98,13 +99,6 @@ function isAllowedFile(file: File): boolean {
   if (dotIndex === -1) return false;
   const ext = file.name.slice(dotIndex + 1).toLowerCase();
   return ACCEPTED_EXTENSIONS.has(ext);
-}
-
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const kb = bytes / 1024;
-  if (kb < 1024) return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
-  return `${(kb / 1024).toFixed(1)} MB`;
 }
 
 function parseDuplicateFromError(err: ApiError): DuplicateResourceInfo | null {
@@ -342,6 +336,11 @@ export function UploadResourcePage() {
           setDuplicate(existing);
           return;
         }
+        setError(
+          err.message ||
+            "This file already exists in the archive and cannot be uploaded again."
+        );
+        return;
       }
       setError(
         err instanceof Error

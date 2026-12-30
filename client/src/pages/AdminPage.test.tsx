@@ -70,7 +70,18 @@ const pendingAlumnus = {
   email: "hanna@example.com",
   role: "student",
   emailVerifiedAt: null,
+  isAlumnus: false,
+  hasPendingAlumniRequest: true,
+};
+
+const rejectedAlumnus = {
+  id: "u-alum-rejected",
+  name: "Yonas Girma",
+  email: "yonas@example.com",
+  role: "student",
+  emailVerifiedAt: null,
   isAlumnus: true,
+  hasPendingAlumniRequest: false,
 };
 
 const activeScope = {
@@ -319,7 +330,7 @@ describe("AdminPage", () => {
         if (url.includes("/api/admin/users") && (!init?.method || init.method === "GET")) {
           return jsonResponse({
             success: true,
-            data: [unverifiedStudent, pendingAlumnus],
+            data: [unverifiedStudent, pendingAlumnus, rejectedAlumnus],
           });
         }
         if (
@@ -347,7 +358,12 @@ describe("AdminPage", () => {
 
     expect(await screen.findByText("Abebe Bekila")).toBeInTheDocument();
     expect(screen.getByText("abebe.personal@example.com")).toBeInTheDocument();
-    expect(screen.getByText("Pending Alumni Request")).toBeInTheDocument();
+    expect(screen.getAllByText("Pending Alumni Request")).toHaveLength(1);
+    const rejectedRow = screen.getByText("Yonas Girma").closest("li");
+    expect(rejectedRow).not.toBeNull();
+    expect(
+      within(rejectedRow!).queryByText("Pending Alumni Request")
+    ).not.toBeInTheDocument();
 
     const verifyButtons = screen.getAllByRole("button", {
       name: /verify email/i,
@@ -364,6 +380,62 @@ describe("AdminPage", () => {
         ([url, init]) =>
           String(url).endsWith("/api/admin/users/u-unver/verify") &&
           init?.method === "POST"
+      )
+    ).toBe(true);
+  });
+
+  it("paginates users on the Users & manual verify tab", async () => {
+    const user = userEvent.setup({ delay: null });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.endsWith("/api/users/me")) {
+          return jsonResponse({ success: true, data: adminUser });
+        }
+        if (url.endsWith("/api/departments")) {
+          return jsonResponse({ success: true, data: [deptCS] });
+        }
+        if (url.endsWith("/api/courses")) {
+          return jsonResponse({ success: true, data: [course101] });
+        }
+        if (url.includes("/api/admin/users")) {
+          const parsed = new URL(url, "http://localhost");
+          const page = Number(parsed.searchParams.get("page") ?? "1");
+          return jsonResponse({
+            success: true,
+            data: page === 2 ? [pendingAlumnus] : [unverifiedStudent],
+            pagination: {
+              page,
+              limit: 1,
+              total: 2,
+              totalPages: 2,
+            },
+          });
+        }
+        return jsonResponse({ success: false, message: `Unhandled ${url}` }, 404);
+      });
+
+    renderPage();
+
+    await screen.findByRole("heading", { name: /admin console/i });
+    await user.click(
+      screen.getByRole("tab", { name: /users & manual verify/i })
+    );
+
+    expect(await screen.findByText("Abebe Bekila")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /previous/i })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: /next/i }));
+
+    expect(await screen.findByText("Hanna Tesfaye")).toBeInTheDocument();
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /next/i })).toBeDisabled();
+
+    expect(
+      fetchSpy.mock.calls.some(([url]) =>
+        String(url).includes("/api/admin/users?page=2")
       )
     ).toBe(true);
   });

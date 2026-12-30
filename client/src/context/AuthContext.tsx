@@ -22,6 +22,11 @@ interface RegisterResponseData {
   user?: User;
 }
 
+export interface ResendVerificationResult {
+  emailSent: boolean;
+  message?: string;
+}
+
 interface AuthContextValue {
   token: string | null;
   user: User | null;
@@ -37,7 +42,7 @@ interface AuthContextValue {
     backupEmail?: string
   ) => Promise<User>;
   verifyEmail: (code: string) => Promise<User>;
-  resendVerification: () => Promise<string | undefined>;
+  resendVerification: () => Promise<ResendVerificationResult>;
   logout: () => void;
   refreshUser: () => Promise<User | null>;
 }
@@ -230,23 +235,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return updated;
   }, [refreshUser]);
 
-  const resendVerification = useCallback(async (): Promise<
-    string | undefined
-  > => {
-    const res = await apiClient<ApiEnvelope<unknown> | null>(
-      "/auth/resend-verification",
-      {
-        method: "POST",
-      }
-    );
-    return res?.message;
+  const resendVerification = useCallback(async (): Promise<ResendVerificationResult> => {
+    const res = await apiClient<
+      ApiEnvelope<{ emailSent?: boolean } | null> | null
+    >("/auth/resend-verification", {
+      method: "POST",
+    });
+    const emailSent = res?.data?.emailSent !== false;
+    return { emailSent, message: res?.message };
   }, []);
 
   const logout = useCallback(() => {
     clearSession();
   }, [clearSession]);
 
-  const isVerified = Boolean(user?.emailVerifiedAt);
+  const isVerified = Boolean(user?.emailVerifiedAt) || user?.role === "admin";
   const isAdmin = user?.role === "admin";
   const isModerator = user?.role === "moderator" || isAdmin;
 

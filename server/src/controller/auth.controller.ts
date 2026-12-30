@@ -343,6 +343,25 @@ export async function verifyEmailCode(params: {
     };
   }
 
+  const reserved = await params.prisma.emailVerificationCode.updateMany({
+    where: {
+      id: latestCode.id,
+      consumedAt: null,
+      attempts: { lt: MAX_CODE_ATTEMPTS },
+    },
+    data: { attempts: { increment: 1 } },
+  });
+
+  if (reserved.count === 0) {
+    return {
+      status: 429,
+      success: false,
+      message:
+        "Too many invalid verification attempts. Please request a new code.",
+      remainingAttempts: 0,
+    };
+  }
+
   const isValid = verifyCodeHash(
     trimmedCode,
     latestCode.codeHash,
@@ -350,16 +369,17 @@ export async function verifyEmailCode(params: {
   );
 
   if (!isValid) {
-    const updatedCode = await params.prisma.emailVerificationCode.update({
+    const updatedCode = await params.prisma.emailVerificationCode.findUnique({
       where: { id: latestCode.id },
-      data: { attempts: { increment: 1 } },
+      select: { attempts: true },
     });
+    const currentAttempts = updatedCode?.attempts ?? latestCode.attempts + 1;
     const remainingAttempts = Math.max(
       0,
-      MAX_CODE_ATTEMPTS - updatedCode.attempts
+      MAX_CODE_ATTEMPTS - currentAttempts
     );
 
-    if (updatedCode.attempts >= MAX_CODE_ATTEMPTS) {
+    if (currentAttempts >= MAX_CODE_ATTEMPTS) {
       return {
         status: 429,
         success: false,

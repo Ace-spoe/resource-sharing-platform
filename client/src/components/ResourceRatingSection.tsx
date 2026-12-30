@@ -24,17 +24,26 @@ interface RatingEntry {
 interface RatingsPayload {
   id: string;
   title?: string;
-  avgRating?: number | null;
-  averageRating?: number | null;
+  avgRating?: number | string | null;
+  averageRating?: number | string | null;
   ratingCount?: number;
   ratings?: RatingEntry[];
 }
 
 export interface ResourceRatingSectionProps {
   resourceId: string;
-  initialAverageRating?: number | null;
+  initialAverageRating?: number | string | null;
   initialRatingCount?: number;
   onSummaryChange?: (summary: { avgRating: number; ratingCount: number }) => void;
+}
+
+function parseAvgRating(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
 }
 
 function formatDate(iso: string): string {
@@ -81,8 +90,8 @@ export function ResourceRatingSection({
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [avgRating, setAvgRating] = useState<number>(
-    initialAverageRating ?? 0
+  const [avgRating, setAvgRating] = useState<number>(() =>
+    parseAvgRating(initialAverageRating)
   );
   const [ratingCount, setRatingCount] = useState<number>(initialRatingCount);
   const [ratings, setRatings] = useState<RatingEntry[]>([]);
@@ -106,16 +115,16 @@ export function ResourceRatingSection({
       );
       const data =
         "data" in res && res.data ? res.data : (res as RatingsPayload);
-      const nextAvg = Number(data.avgRating ?? data.averageRating ?? 0);
+      const nextAvg = parseAvgRating(data.avgRating ?? data.averageRating);
       const nextCount = Number(data.ratingCount ?? data.ratings?.length ?? 0);
       const nextList = Array.isArray(data.ratings) ? data.ratings : [];
 
-      setAvgRating(Number.isFinite(nextAvg) ? nextAvg : 0);
+      setAvgRating(nextAvg);
       setRatingCount(Number.isFinite(nextCount) ? nextCount : 0);
       setRatings(nextList);
       setLoadError(null);
       onSummaryChange?.({
-        avgRating: Number.isFinite(nextAvg) ? nextAvg : 0,
+        avgRating: nextAvg,
         ratingCount: Number.isFinite(nextCount) ? nextCount : 0,
       });
 

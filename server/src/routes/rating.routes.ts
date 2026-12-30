@@ -2,6 +2,9 @@ import { Router, type RequestHandler } from "express";
 import type { PrismaClient } from "../db/prisma";
 import { createRequireVerified } from "../middleware/requireVerified";
 import { recalculate } from "../utils/recalculate";
+import { isValidUuid } from "../utils/validation";
+
+const MAX_REVIEW_LENGTH = 500;
 
 function getParamId(params: object, key = "id"): string {
   const value = (params as Record<string, string | string[] | undefined>)[key];
@@ -24,6 +27,10 @@ export function createRatingRouter({
   router.get("/", async (req, res, next) => {
     try {
       const id = getParamId(req.params);
+      if (!isValidUuid(id)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
 
       const resourceWithRatings = await getPrisma().resource.findUnique({
         where: { id },
@@ -37,7 +44,8 @@ export function createRatingRouter({
           ratings: {
             select: {
               id: true,
-              user: { select: { name: true } },
+              userId: true,
+              user: { select: { id: true, name: true } },
               review: true,
               score: true,
               createdAt: true,
@@ -79,6 +87,10 @@ export function createRatingRouter({
       }
 
       const resourceId = getParamId(req.params);
+      if (!isValidUuid(resourceId)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
       const { id: userId } = req.user;
       const { score, review } = (req.body ?? {}) as {
         score?: unknown;
@@ -104,6 +116,15 @@ export function createRatingRouter({
         return;
       }
 
+      const cleanReview = review?.trim() || null;
+      if (cleanReview && cleanReview.length > MAX_REVIEW_LENGTH) {
+        res.status(400).json({
+          success: false,
+          message: `review must be at most ${MAX_REVIEW_LENGTH} characters`,
+        });
+        return;
+      }
+
       const prisma = getPrisma();
       const resource = await prisma.resource.findUnique({
         where: { id: resourceId },
@@ -115,8 +136,6 @@ export function createRatingRouter({
           .json({ success: false, message: "The resource does not exist" });
         return;
       }
-
-      const cleanReview = review?.trim() || null;
 
       const result = await prisma.$transaction(async (tx) => {
         const saved = await tx.rating.upsert({
@@ -154,6 +173,10 @@ export function createRatingRouter({
       }
 
       const resourceId = getParamId(req.params);
+      if (!isValidUuid(resourceId)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
       const { id: userId } = req.user;
       const prisma = getPrisma();
 

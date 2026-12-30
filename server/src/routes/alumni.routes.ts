@@ -37,7 +37,6 @@ const ALUMNI_REQUEST_INCLUDE = {
     select: {
       id: true,
       name: true,
-      email: true,
       role: true,
     },
   },
@@ -353,16 +352,19 @@ export function createAlumniRouter(deps: AlumniRouterDeps): Router {
 
         const now = new Date();
         const updated = await prisma.$transaction(async (tx) => {
-          const request = await tx.alumniRequest.update({
-            where: { id },
+          const claimed = await tx.alumniRequest.updateMany({
+            where: { id, status: "pending" },
             data: {
               status: "approved",
               reviewedById: req.user!.id,
               reviewedAt: now,
               ...(reviewNote !== null ? { reviewNote } : {}),
             },
-            include: ALUMNI_REQUEST_INCLUDE,
           });
+
+          if (claimed.count === 0) {
+            return null;
+          }
 
           if (existing.userId) {
             await tx.user.update({
@@ -374,8 +376,19 @@ export function createAlumniRouter(deps: AlumniRouterDeps): Router {
             });
           }
 
-          return request;
+          return tx.alumniRequest.findUnique({
+            where: { id },
+            include: ALUMNI_REQUEST_INCLUDE,
+          });
         });
+
+        if (!updated) {
+          res.status(409).json({
+            success: false,
+            message: "Alumni request has already been reviewed",
+          });
+          return;
+        }
 
         await notifyAlumniDecisionSafely({
           emailAdapter: email,
@@ -456,16 +469,34 @@ export function createAlumniRouter(deps: AlumniRouterDeps): Router {
         }
 
         const now = new Date();
-        const updated = await prisma.alumniRequest.update({
-          where: { id },
-          data: {
-            status: "rejected",
-            reviewNote,
-            reviewedById: req.user!.id,
-            reviewedAt: now,
-          },
-          include: ALUMNI_REQUEST_INCLUDE,
+        const updated = await prisma.$transaction(async (tx) => {
+          const claimed = await tx.alumniRequest.updateMany({
+            where: { id, status: "pending" },
+            data: {
+              status: "rejected",
+              reviewNote,
+              reviewedById: req.user!.id,
+              reviewedAt: now,
+            },
+          });
+
+          if (claimed.count === 0) {
+            return null;
+          }
+
+          return tx.alumniRequest.findUnique({
+            where: { id },
+            include: ALUMNI_REQUEST_INCLUDE,
+          });
         });
+
+        if (!updated) {
+          res.status(409).json({
+            success: false,
+            message: "Alumni request has already been reviewed",
+          });
+          return;
+        }
 
         await notifyAlumniDecisionSafely({
           emailAdapter: email,

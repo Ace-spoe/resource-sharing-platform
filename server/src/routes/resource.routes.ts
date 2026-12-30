@@ -131,6 +131,58 @@ function buildSafeDownloadUrl(fileUrl: string): string | null {
   return fileUrl;
 }
 
+const MIME_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": ".jpg",
+  "image/png": ".png",
+  "image/webp": ".webp",
+  "application/pdf": ".pdf",
+  "application/msword": ".doc",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+  "application/vnd.ms-powerpoint": ".ppt",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
+};
+
+function deriveDownloadFilename(
+  title: string,
+  originalFilename: string | null,
+  mimeType: string | null
+): string {
+  if (originalFilename && originalFilename.trim()) {
+    return originalFilename;
+  }
+  const ext = mimeType ? MIME_EXTENSIONS[mimeType] ?? "" : "";
+  return `${title}${ext}`;
+}
+
+function buildDuplicateResourceResponse(existingResource: {
+  id: string;
+  title: string;
+  courseId: string;
+  verificationStatus: string;
+  course: { id: string; code: string; title: string };
+}) {
+  if (existingResource.verificationStatus === "taken_down") {
+    return {
+      success: false,
+      message:
+        "This file matches a removed Study Resource and cannot be re-uploaded.",
+    };
+  }
+  return {
+    success: false,
+    message: "This file has already been uploaded.",
+    data: {
+      existingResource: {
+        id: existingResource.id,
+        title: existingResource.title,
+        courseId: existingResource.courseId,
+        verificationStatus: existingResource.verificationStatus,
+        course: existingResource.course,
+      },
+    },
+  };
+}
+
 async function canModerateResource(
   prisma: PrismaClient,
   user: AuthUser,
@@ -350,19 +402,7 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         });
 
         if (existingResource) {
-          res.status(409).json({
-            success: false,
-            message: "This file has already been uploaded.",
-            data: {
-              existingResource: {
-                id: existingResource.id,
-                title: existingResource.title,
-                courseId: existingResource.courseId,
-                verificationStatus: existingResource.verificationStatus,
-                course: existingResource.course,
-              },
-            },
-          });
+          res.status(409).json(buildDuplicateResourceResponse(existingResource));
           return;
         }
 
@@ -372,38 +412,61 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
           req.file.mimetype
         );
 
-        const newResource = await prisma.resource.create({
-          data: {
-            title: title.trim(),
-            description: description?.trim() || null,
-            resourceType: resourceType as ResourceType,
-            courseId: trimmedCourseId,
-            uploaderId: req.user.id,
-            academicYear: normalizedYear,
-            semester: validatedSemester,
-            examType: validatedExamType,
-            teacherName: cleanedTeacherName,
-            contentHash,
-            verificationStatus: "unverified",
-            originalFilename: req.file.originalname,
-            mimeType: req.file.mimetype || null,
-            fileSize: req.file.size ?? req.file.buffer.length,
-            fileUrl: uploaded.secure_url,
-            publicId: uploaded.public_id,
-            tags: {
-              create: tagNames.map((name) => ({
-                tag: {
-                  connectOrCreate: {
-                    where: { name },
-                    create: { name },
+        let newResource;
+        try {
+          newResource = await prisma.resource.create({
+            data: {
+              title: title.trim(),
+              description: description?.trim() || null,
+              resourceType: resourceType as ResourceType,
+              courseId: trimmedCourseId,
+              uploaderId: req.user.id,
+              academicYear: normalizedYear,
+              semester: validatedSemester,
+              examType: validatedExamType,
+              teacherName: cleanedTeacherName,
+              contentHash,
+              verificationStatus: "unverified",
+              originalFilename: req.file.originalname,
+              mimeType: req.file.mimetype || null,
+              fileSize: req.file.size ?? req.file.buffer.length,
+              fileUrl: uploaded.secure_url,
+              publicId: uploaded.public_id,
+              tags: {
+                create: tagNames.map((name) => ({
+                  tag: {
+                    connectOrCreate: {
+                      where: { name },
+                      create: { name },
+                    },
                   },
-                },
-              })),
+                })),
+              },
             },
-          },
-          omit: HIDDEN,
-          include: RESOURCE_INCLUDE,
-        });
+            omit: HIDDEN,
+            include: RESOURCE_INCLUDE,
+          });
+        } catch (createError) {
+          if (
+            typeof createError === "object" &&
+            createError !== null &&
+            (createError as { code?: string }).code === "P2002"
+          ) {
+            const conflicting = await prisma.resource.findUnique({
+              where: { contentHash },
+              include: {
+                course: { select: { id: true, code: true, title: true } },
+              },
+            });
+            if (conflicting) {
+              await destroyFile(uploaded.public_id);
+              uploaded = null;
+              res.status(409).json(buildDuplicateResourceResponse(conflicting));
+              return;
+            }
+          }
+          throw createError;
+        }
 
         res.status(201).json({
           success: true,
@@ -622,6 +685,7 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
           title: true,
           fileUrl: true,
           originalFilename: true,
+          mimeType: true,
           verificationStatus: true,
           courseId: true,
           course: {
@@ -666,7 +730,11 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
           success: true,
           data: {
             url: downloadUrl,
-            filename: resource.originalFilename ?? `${resource.title}.pdf`,
+            filename: deriveDownloadFilename(
+              resource.title,
+              resource.originalFilename,
+              resource.mimeType
+            ),
           },
         });
         return;
@@ -752,14 +820,20 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
       }
 
       const isOwner = existing.uploaderId === req.user.id;
-      const canMod = isOwner
-        ? true
-        : await canModerateResource(prisma, req.user, existing);
+      const canMod = await canModerateResource(prisma, req.user, existing);
 
-      if (!canMod) {
+      if (!isOwner && !canMod) {
         res.status(403).json({
           success: false,
           message: "You are not allowed to edit this resource",
+        });
+        return;
+      }
+
+      if (existing.verificationStatus === "taken_down" && !canMod) {
+        res.status(403).json({
+          success: false,
+          message: "Taken-down resources cannot be edited by their owner",
         });
         return;
       }

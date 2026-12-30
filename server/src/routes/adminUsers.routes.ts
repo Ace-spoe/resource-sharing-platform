@@ -69,7 +69,14 @@ export function createAdminUsersRouter(deps: AdminUsersRouterDeps): Router {
       const [users, total] = await Promise.all([
         prisma.user.findMany({
           where,
-          select: SAFE_USER_SELECT,
+          select: {
+            ...SAFE_USER_SELECT,
+            alumniRequests: {
+              where: { status: "pending" },
+              select: { id: true },
+              take: 1,
+            },
+          },
           orderBy: { createdAt: "desc" },
           skip: (page - 1) * limit,
           take: limit,
@@ -77,9 +84,14 @@ export function createAdminUsersRouter(deps: AdminUsersRouterDeps): Router {
         prisma.user.count({ where }),
       ]);
 
+      const formattedUsers = users.map(({ alumniRequests, ...user }) => ({
+        ...user,
+        hasPendingAlumniRequest: alumniRequests.length > 0,
+      }));
+
       res.json({
         success: true,
-        data: users,
+        data: formattedUsers,
         pagination: {
           page,
           limit,

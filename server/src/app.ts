@@ -78,6 +78,11 @@ function createDefaultEmailAdapter(): EmailAdapter {
       senderName: env.brevoSenderName || "CampArc",
     });
   }
+  if (env.nodeEnv === "production") {
+    throw new Error(
+      "BREVO_API_KEY and BREVO_SENDER_EMAIL are required in production to send verification emails."
+    );
+  }
   return createConsoleEmailAdapter();
 }
 

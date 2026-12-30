@@ -17,6 +17,8 @@ export interface ModerationRouterDeps {
   jwtSecret?: string;
 }
 
+const HIDDEN = { publicId: true, contentHash: true } as const;
+
 const QUEUE_TABS = ["unverified", "reports", "taken_down"] as const;
 type QueueTab = (typeof QUEUE_TABS)[number];
 
@@ -138,6 +140,7 @@ export function createModerationResourceRouter(
             takenDownById: null,
             takenDownAt: null,
           },
+          omit: HIDDEN,
           include: {
             course: { select: { id: true, code: true, title: true } },
             verifiedBy: { select: { id: true, name: true } },
@@ -215,6 +218,14 @@ export function createModerationResourceRouter(
           return;
         }
 
+        if (resource.verificationStatus === "taken_down") {
+          res.status(409).json({
+            success: false,
+            message: "Resource is already taken down",
+          });
+          return;
+        }
+
         const updated = await prisma.resource.update({
           where: { id },
           data: {
@@ -223,6 +234,7 @@ export function createModerationResourceRouter(
             takenDownById: req.user.id,
             takenDownAt: new Date(),
           },
+          omit: HIDDEN,
           include: {
             course: { select: { id: true, code: true, title: true } },
             verifiedBy: { select: { id: true, name: true } },
@@ -284,6 +296,7 @@ export function createModerationResourceRouter(
             takenDownById: null,
             takenDownAt: null,
           },
+          omit: HIDDEN,
           include: {
             course: { select: { id: true, code: true, title: true } },
             verifiedBy: { select: { id: true, name: true } },
@@ -453,6 +466,7 @@ export function createModerationQueueRouter(
                   verificationStatus: "unverified",
                   AND: [buildScopedResourceWhere(scopes)],
                 },
+            omit: HIDDEN,
             include: resourceQueueInclude,
             orderBy: { createdAt: "desc" },
           });
@@ -467,6 +481,7 @@ export function createModerationQueueRouter(
         if (rawTab === "taken_down") {
           const items = await prisma.resource.findMany({
             where: { verificationStatus: "taken_down" },
+            omit: HIDDEN,
             include: resourceQueueInclude,
             orderBy: { takenDownAt: "desc" },
           });

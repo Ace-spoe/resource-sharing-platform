@@ -267,7 +267,7 @@ const AlumniRequestPage = () => {
             onChange={handleChange}
             hint="Share brief context (for example, your cohort or thesis topic) to help a Moderator confirm your graduation."
             rows={3}
-            maxLength={500}
+            maxLength={1000}
             optional
           />
 

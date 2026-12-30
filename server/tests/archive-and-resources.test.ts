@@ -12,7 +12,7 @@ import { createCourseRouter } from "../src/routes/course.routes";
 import { createDepartmentRouter } from "../src/routes/department.routes";
 import { createRatingRouter } from "../src/routes/rating.routes";
 import { createResourceRouter } from "../src/routes/resource.routes";
-import { groupResourcesForArchive } from "../src/utils/archive";
+import { formatResource, groupResourcesForArchive } from "../src/utils/archive";
 import { computeContentHash, type Role } from "../src/utils/validation";
 
 const TEST_SECRET = "archive-test-secret";
@@ -310,6 +310,7 @@ function createFakeEnv() {
   const uploadedCalls: string[] = [];
   const deletedCalls: string[] = [];
   let failNextResourceCreate = false;
+  let raceNextResourceCreateWith: Buffer | null = null;
 
   const storage: StorageAdapter = {
     async uploadFile(_buffer, originalname) {
@@ -712,7 +713,9 @@ function createFakeEnv() {
             .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
             .map((rt) => ({
               id: rt.id,
+              userId: rt.userId,
               user: {
+                id: rt.userId,
                 name:
                   users.find((u) => u.id === rt.userId)?.name ?? "Unknown",
               },
@@ -778,6 +781,39 @@ function createFakeEnv() {
         if (failNextResourceCreate) {
           failNextResourceCreate = false;
           throw new Error("Simulated DB failure");
+        }
+        if (raceNextResourceCreateWith) {
+          const raceContent = raceNextResourceCreateWith;
+          raceNextResourceCreateWith = null;
+          resources.push({
+            id: makeUuid(seq++),
+            title: "Winning Concurrent Upload",
+            description: null,
+            courseId: ID.courseCs101,
+            uploaderId: ID.userOther,
+            publicId: "camparc-resources/winning.pdf",
+            fileUrl:
+              "https://res.cloudinary.com/demo/raw/upload/v1/camparc-resources/winning.pdf",
+            resourceType: "notes",
+            academicYear: null,
+            semester: null,
+            examType: null,
+            teacherName: null,
+            contentHash: computeContentHash(raceContent),
+            verificationStatus: "unverified",
+            verifiedById: null,
+            verifiedAt: null,
+            originalFilename: "winning.pdf",
+            mimeType: "application/pdf",
+            fileSize: raceContent.length,
+            avgRating: 0,
+            ratingCount: 0,
+            createdAt: new Date(),
+            tags: [],
+          });
+          const err = new Error("Unique constraint") as Error & { code: string };
+          err.code = "P2002";
+          throw err;
         }
         const created: ResourceRow = {
           id: makeUuid(seq++),
@@ -944,6 +980,10 @@ function createFakeEnv() {
     setFailNextResourceCreate(flag: boolean) {
       failNextResourceCreate = flag;
     },
+    setRaceNextResourceCreate(content: Buffer | null) {
+      raceNextResourceCreateWith = content;
+    },
+    resources,
   };
 }
 
@@ -1048,6 +1088,38 @@ describe("groupResourcesForArchive", () => {
       { academicYear: "2025/26", semester: "semester_2", examType: "midterm" },
       { academicYear: "2024/25", semester: "semester_1", examType: "final" },
     ]);
+  });
+});
+
+describe("formatResource", () => {
+  it("normalizes avgRating from Decimal-like, string, number, or null to number", () => {
+    const base = {
+      id: ID.resActive,
+      publicId: "secret-id",
+      tags: [{ tag: { name: "midterm" } }],
+      course: { id: ID.courseCs101, title: "Intro", code: "CSC101" },
+      uploader: { id: ID.userVerified, name: "Student" },
+    };
+
+    const fromDecimal = formatResource({
+      ...base,
+      avgRating: { toString: () => "4.25" },
+    });
+    assert.strictEqual(fromDecimal.avgRating, 4.25);
+    assert.equal("publicId" in fromDecimal, false);
+
+    assert.strictEqual(
+      formatResource({ ...base, avgRating: "3.50" }).avgRating,
+      3.5
+    );
+    assert.strictEqual(
+      formatResource({ ...base, avgRating: 5 }).avgRating,
+      5
+    );
+    assert.strictEqual(
+      formatResource({ ...base, avgRating: null }).avgRating,
+      0
+    );
   });
 });
 
@@ -1251,6 +1323,36 @@ describe("Resources API", () => {
       assert.equal(dupBody.data.existingResource.course.code, "CSC101");
       assert.equal(env.uploadedCalls.length, 0);
 
+      // Duplicate SHA-256 matching taken_down resource hides metadata
+      const takenDownDupForm = new FormData();
+      takenDownDupForm.append("title", "Reupload Removed");
+      takenDownDupForm.append("resourceType", "past_exam");
+      takenDownDupForm.append("courseId", ID.courseCs101);
+      takenDownDupForm.append(
+        "file",
+        new Blob([Buffer.from("%PDF-1.4 taken-down")], { type: "application/pdf" }),
+        "reupload.pdf"
+      );
+
+      const tdDupRes = await fetch(`${baseUrl}/api/resources`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${verifiedToken}` },
+        body: takenDownDupForm,
+      });
+      assert.equal(tdDupRes.status, 409);
+      const tdDupBody = (await tdDupRes.json()) as {
+        success: boolean;
+        message: string;
+        data?: unknown;
+      };
+      assert.equal(tdDupBody.success, false);
+      assert.equal(
+        tdDupBody.message,
+        "This file matches a removed Study Resource and cannot be re-uploaded."
+      );
+      assert.equal("data" in tdDupBody, false);
+      assert.equal(env.uploadedCalls.length, 0);
+
       // Valid upload succeeds as unverified & omits publicId
       const validForm = new FormData();
       validForm.append("title", "Data Structures Notes");
@@ -1301,6 +1403,36 @@ describe("Resources API", () => {
       });
       assert.equal(failRes.status, 500);
       assert.deepEqual(env.deletedCalls, ["camparc-resources/mock-orphan.pdf"]);
+
+      // P2002 race condition on contentHash cleans up uploaded file and returns 409
+      const raceBuffer = Buffer.from("%PDF-1.4 race-file-content");
+      env.setRaceNextResourceCreate(raceBuffer);
+      const raceForm = new FormData();
+      raceForm.append("title", "Losing Concurrent Upload");
+      raceForm.append("resourceType", "notes");
+      raceForm.append("courseId", ID.courseCs101);
+      raceForm.append(
+        "file",
+        new Blob([raceBuffer], { type: "application/pdf" }),
+        "losing.pdf"
+      );
+      const raceRes = await fetch(`${baseUrl}/api/resources`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${verifiedToken}` },
+        body: raceForm,
+      });
+      assert.equal(raceRes.status, 409);
+      const raceBody = (await raceRes.json()) as {
+        data: { existingResource: { title: string } };
+      };
+      assert.equal(
+        raceBody.data.existingResource.title,
+        "Winning Concurrent Upload"
+      );
+      assert.deepEqual(env.deletedCalls, [
+        "camparc-resources/mock-orphan.pdf",
+        "camparc-resources/mock-losing.pdf",
+      ]);
     });
   });
 
@@ -1389,6 +1521,34 @@ describe("Resources API", () => {
         data: { url: string; filename: string };
       };
       assert.equal(dlJsonBody.data.filename, "csc101-midterm.pdf");
+
+      // Fallback download filename derives extension from mimeType
+      const mathRow = env.resources.find((r) => r.id === ID.resMath)!;
+      mathRow.originalFilename = null;
+      mathRow.mimeType =
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+      const dlFallback = await fetch(
+        `${baseUrl}/api/resources/${ID.resMath}/download?format=json`
+      );
+      assert.equal(dlFallback.status, 200);
+      const dlFallbackBody = (await dlFallback.json()) as {
+        data: { filename: string };
+      };
+      assert.equal(dlFallbackBody.data.filename, "Limits Summary Notes.pptx");
+
+      // Owner cannot PATCH a taken_down resource -> 403
+      const denyOwnerTakenDown = await fetch(
+        `${baseUrl}/api/resources/${ID.resTakenDown}`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${ownerToken}`,
+          },
+          body: JSON.stringify({ title: "Trying to edit removed" }),
+        }
+      );
+      assert.equal(denyOwnerTakenDown.status, 403);
 
       // PATCH permissions: owner allowed, unrelated student forbidden, out-of-scope mod forbidden, scoped mod allowed
       const denyOther = await fetch(`${baseUrl}/api/resources/${ID.resActive}`, {
@@ -1562,6 +1722,70 @@ describe("Ratings API", () => {
       };
       assert.equal(r2Body.data.avgRating, 4);
       assert.equal(r2Body.data.ratingCount, 2);
+
+      // GET ratings includes userId and user.id for matching current user rating
+      const getAfter = await fetch(
+        `${baseUrl}/api/resources/${ID.resActive}/ratings`
+      );
+      assert.equal(getAfter.status, 200);
+      const getAfterBody = (await getAfter.json()) as {
+        data: {
+          avgRating: number;
+          ratings: Array<{
+            userId: string;
+            user: { id: string; name: string };
+          }>;
+        };
+      };
+      assert.strictEqual(getAfterBody.data.avgRating, 4);
+      assert.equal(getAfterBody.data.ratings.length, 2);
+      for (const rating of getAfterBody.data.ratings) {
+        assert.ok(rating.userId);
+        assert.equal(rating.user.id, rating.userId);
+        assert.ok(rating.user.name);
+      }
+
+      // Invalid UUID returns 400 on GET, PUT, DELETE
+      assert.equal(
+        (await fetch(`${baseUrl}/api/resources/not-a-uuid/ratings`)).status,
+        400
+      );
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/resources/not-a-uuid/ratings`, {
+            method: "PUT",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${verifiedToken}`,
+            },
+            body: JSON.stringify({ score: 4 }),
+          })
+        ).status,
+        400
+      );
+      assert.equal(
+        (
+          await fetch(`${baseUrl}/api/resources/not-a-uuid/ratings`, {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${verifiedToken}` },
+          })
+        ).status,
+        400
+      );
+
+      // Review over 500 chars returns 400
+      const longReviewRes = await fetch(
+        `${baseUrl}/api/resources/${ID.resActive}/ratings`,
+        {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${verifiedToken}`,
+          },
+          body: JSON.stringify({ score: 5, review: "a".repeat(501) }),
+        }
+      );
+      assert.equal(longReviewRes.status, 400);
     });
   });
 });

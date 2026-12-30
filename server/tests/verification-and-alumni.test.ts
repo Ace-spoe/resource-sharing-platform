@@ -97,10 +97,14 @@ interface StoredAlumniRequest {
   createdAt: Date;
 }
 
-function projectUser(user: StoredUser, hasSelect: boolean) {
-  if (!hasSelect) return { ...user };
+function projectUser(
+  user: StoredUser,
+  select: Record<string, unknown> | undefined,
+  alumniRequests: StoredAlumniRequest[]
+) {
+  if (!select) return { ...user };
   const { password: _pw, ...safe } = user;
-  return {
+  const result: Record<string, unknown> = {
     ...safe,
     moderatorScopes: user.moderatorScopes.map((scope) => ({
       ...scope,
@@ -108,6 +112,13 @@ function projectUser(user: StoredUser, hasSelect: boolean) {
       course: scope.course ? { ...scope.course } : null,
     })),
   };
+  if ("alumniRequests" in select) {
+    result.alumniRequests = alumniRequests
+      .filter((r) => r.userId === user.id && r.status === "pending")
+      .slice(0, 1)
+      .map((r) => ({ id: r.id }));
+  }
+  return result;
 }
 
 function createFakePrisma() {
@@ -159,7 +170,6 @@ function createFakePrisma() {
         ? {
             id: reviewer.id,
             name: reviewer.name,
-            email: reviewer.email,
             role: reviewer.role,
           }
         : null,
@@ -170,16 +180,16 @@ function createFakePrisma() {
     user: {
       findUnique: async (args: {
         where: Record<string, unknown>;
-        select?: unknown;
+        select?: Record<string, unknown>;
       }) => {
         const found = users.find((u) => matchesUserWhere(u, args.where));
-        return found ? projectUser(found, Boolean(args.select)) : null;
+        return found ? projectUser(found, args.select, alumniRequests) : null;
       },
       findMany: async (args: {
         where?: Record<string, unknown>;
         skip?: number;
         take?: number;
-        select?: unknown;
+        select?: Record<string, unknown>;
       }) => {
         const filtered = users
           .filter((u) => matchesUserWhere(u, args.where))
@@ -188,7 +198,7 @@ function createFakePrisma() {
         const end = args.take !== undefined ? start + args.take : undefined;
         return filtered
           .slice(start, end)
-          .map((u) => projectUser(u, Boolean(args.select)));
+          .map((u) => projectUser(u, args.select, alumniRequests));
       },
       count: async (args: { where?: Record<string, unknown> } = {}) => {
         return users.filter((u) => matchesUserWhere(u, args.where)).length;
@@ -204,7 +214,7 @@ function createFakePrisma() {
           isAlumnus?: boolean;
           graduationYear?: number | null;
         };
-        select?: unknown;
+        select?: Record<string, unknown>;
       }) => {
         if (users.some((u) => u.email === args.data.email)) {
           const err = new Error("Unique constraint failed") as Error & {
@@ -227,17 +237,17 @@ function createFakePrisma() {
           moderatorScopes: [],
         };
         users.push(created);
-        return projectUser(created, Boolean(args.select));
+        return projectUser(created, args.select, alumniRequests);
       },
       update: async (args: {
         where: { id: string };
         data: Partial<StoredUser>;
-        select?: unknown;
+        select?: Record<string, unknown>;
       }) => {
         const user = users.find((u) => u.id === args.where.id);
         if (!user) throw new Error("User not found");
         Object.assign(user, args.data);
-        return projectUser(user, Boolean(args.select));
+        return projectUser(user, args.select, alumniRequests);
       },
     },
     emailVerificationCode: {
@@ -293,17 +303,35 @@ function createFakePrisma() {
         }
         return { ...row };
       },
+      findUnique: async (args: { where: { id: string } }) => {
+        const row = codes.find((c) => c.id === args.where.id);
+        return row ? { ...row } : null;
+      },
       updateMany: async (args: {
-        where: { id?: string; userId?: string; consumedAt?: null };
-        data: { consumedAt?: Date | null };
+        where: {
+          id?: string;
+          userId?: string;
+          consumedAt?: null;
+          attempts?: { lt?: number };
+        };
+        data: { consumedAt?: Date | null; attempts?: { increment: number } };
       }) => {
         let count = 0;
         for (const row of codes) {
           if (args.where.id && row.id !== args.where.id) continue;
           if (args.where.userId && row.userId !== args.where.userId) continue;
           if (args.where.consumedAt === null && row.consumedAt !== null) continue;
+          if (
+            args.where.attempts?.lt !== undefined &&
+            !(row.attempts < args.where.attempts.lt)
+          ) {
+            continue;
+          }
           if (args.data.consumedAt !== undefined) {
             row.consumedAt = args.data.consumedAt;
+          }
+          if (args.data.attempts?.increment) {
+            row.attempts += args.data.attempts.increment;
           }
           count++;
         }
@@ -364,6 +392,19 @@ function createFakePrisma() {
         if (!row) throw new Error("Alumni request not found");
         Object.assign(row, args.data);
         return hydrateAlumniRequest(row);
+      },
+      updateMany: async (args: {
+        where: { id?: string; status?: "pending" | "approved" | "rejected" };
+        data: Partial<StoredAlumniRequest>;
+      }) => {
+        let count = 0;
+        for (const row of alumniRequests) {
+          if (args.where.id && row.id !== args.where.id) continue;
+          if (args.where.status && row.status !== args.where.status) continue;
+          Object.assign(row, args.data);
+          count++;
+        }
+        return { count };
       },
     },
     $transaction: async <T>(fn: (tx: unknown) => Promise<T>): Promise<T> => {
@@ -766,6 +807,56 @@ describe("Auth verification & domain rules routes", () => {
     });
   });
 
+  it("atomically guards verify-email against concurrent attempts past MAX_CODE_ATTEMPTS", async () => {
+    const fake = createFakePrisma();
+    const sent: EmailMessage[] = [];
+    const app = buildTestApp({
+      prisma: fake.prisma,
+      studentEmailDomains: ["aau.edu.et"],
+      email: {
+        async sendEmail(msg) {
+          sent.push(msg);
+        },
+      },
+    });
+
+    await withServer(app, async (baseUrl) => {
+      const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: "Race Tester",
+          email: "race@aau.edu.et",
+          password: "password123",
+        }),
+      });
+      const regJson = (await regRes.json()) as { data: { token: string } };
+      const token = regJson.data.token;
+      const realCode = /\b(\d{6})\b/.exec(sent[0].textContent ?? "")![1];
+      const wrongCode = realCode === "000000" ? "111111" : "000000";
+
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          fetch(`${baseUrl}/api/auth/verify-email`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({ code: wrongCode }),
+          })
+        )
+      );
+      const statuses = responses.map((r) => r.status);
+      assert.equal(statuses.filter((s) => s === 400).length, MAX_CODE_ATTEMPTS - 1);
+      assert.equal(
+        statuses.filter((s) => s === 429).length,
+        8 - (MAX_CODE_ATTEMPTS - 1)
+      );
+      assert.equal(fake.codes[0].attempts, MAX_CODE_ATTEMPTS);
+    });
+  });
+
   it("returns moderatorScopes on login and GET /api/users/me without password", async () => {
     const fake = createFakePrisma();
     const passwordHash = await bcrypt.hash("password123", 4);
@@ -899,6 +990,22 @@ describe("Admin users routes", () => {
       );
       assert.equal(forbiddenVerify.status, 403);
 
+      // Add a pending alumni request for the student to test hasPendingAlumniRequest
+      fake.alumniRequests.push({
+        id: crypto.randomUUID(),
+        userId: studentId,
+        name: "Unverified Student",
+        email: "unverified@aau.edu.et",
+        graduationYear: 2022,
+        departmentId: null,
+        note: null,
+        status: "pending",
+        reviewedById: null,
+        reviewNote: null,
+        reviewedAt: null,
+        createdAt: now,
+      });
+
       // Admin filter unverified + search
       const listRes = await fetch(
         `${baseUrl}/api/admin/users?verified=false&search=unverified&page=1&limit=10`,
@@ -906,12 +1013,26 @@ describe("Admin users routes", () => {
       );
       assert.equal(listRes.status, 200);
       const listJson = (await listRes.json()) as {
-        data: Array<{ id: string }>;
+        data: Array<{ id: string; hasPendingAlumniRequest: boolean }>;
         pagination: { total: number };
       };
       assert.equal(listJson.pagination.total, 1);
       assert.equal(listJson.data[0].id, studentId);
       assert.equal("password" in listJson.data[0], false);
+      assert.equal("alumniRequests" in listJson.data[0], false);
+      assert.equal(listJson.data[0].hasPendingAlumniRequest, true);
+
+      // Admin list without pending alumni request returns false
+      const adminListRes = await fetch(
+        `${baseUrl}/api/admin/users?verified=true`,
+        { headers: { Authorization: `Bearer ${adminToken}` } }
+      );
+      assert.equal(adminListRes.status, 200);
+      const adminListJson = (await adminListRes.json()) as {
+        data: Array<{ id: string; hasPendingAlumniRequest: boolean }>;
+      };
+      assert.equal(adminListJson.data[0].hasPendingAlumniRequest, false);
+      assert.equal("alumniRequests" in adminListJson.data[0], false);
 
       // Invalid UUID
       const badIdRes = await fetch(`${baseUrl}/api/admin/users/not-a-uuid/verify`, {
@@ -1073,10 +1194,11 @@ describe("Alumni Request routes", () => {
       );
       assert.equal(approveRes.status, 200);
       const approveJson = (await approveRes.json()) as {
-        data: { status: string; reviewedBy: { id: string } };
+        data: { status: string; reviewedBy: Record<string, unknown> };
       };
       assert.equal(approveJson.data.status, "approved");
       assert.equal(approveJson.data.reviewedBy.id, modId);
+      assert.equal("email" in approveJson.data.reviewedBy, false);
 
       const approvedUser = fake.users.find(
         (u) => u.id === submitJson.data.user.id

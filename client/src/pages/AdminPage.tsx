@@ -38,6 +38,7 @@ import type {
   Course,
   Department,
   ModeratorScope,
+  PaginationMeta,
   User,
 } from "../types/api";
 
@@ -54,10 +55,6 @@ interface AdminCourse extends Omit<Course, "departments"> {
 
 interface AdminModeratorScope extends ModeratorScope {
   user?: Pick<User, "id" | "name" | "email" | "role"> | null;
-}
-
-interface AdminUser extends User {
-  hasPendingAlumniRequest?: boolean;
 }
 
 function extractList<T>(payload: ApiEnvelope<T[]> | T[] | null | undefined): T[] {
@@ -127,7 +124,7 @@ const AdminPage = () => {
   const [moderatorsError, setModeratorsError] = useState<string | null>(null);
 
   const [modUserSearch, setModUserSearch] = useState("");
-  const [modUserOptions, setModUserOptions] = useState<AdminUser[]>([]);
+  const [modUserOptions, setModUserOptions] = useState<User[]>([]);
   const [searchingModUsers, setSearchingModUsers] = useState(false);
   const [selectedModUserId, setSelectedModUserId] = useState("");
   const [scopeType, setScopeType] = useState<"department" | "course">(
@@ -138,7 +135,11 @@ const AdminPage = () => {
   const [removingScopeId, setRemovingScopeId] = useState<string | null>(null);
 
   // Users tab state
-  const [users, setUsers] = useState<AdminUser[]>([]);
+  const [users, setUsers] = useState<User[]>([]);
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersPagination, setUsersPagination] = useState<PaginationMeta | null>(
+    null
+  );
   const [userSearchInput, setUserSearchInput] = useState("");
   const [verifiedFilter, setVerifiedFilter] = useState<VerifiedFilter>("all");
   const [loadingUsers, setLoadingUsers] = useState(false);
@@ -175,7 +176,7 @@ const AdminPage = () => {
         const params = new URLSearchParams();
         if (search.trim()) params.set("search", search.trim());
         const query = params.toString();
-        const res = await apiClient<ApiEnvelope<AdminUser[]> | AdminUser[]>(
+        const res = await apiClient<ApiEnvelope<User[]> | User[]>(
           `/admin/users${query ? `?${query}` : ""}`
         );
         const list = extractList(res);
@@ -219,7 +220,7 @@ const AdminPage = () => {
   }, [isAdmin]);
 
   const loadUsers = useCallback(
-    async (search: string, filter: VerifiedFilter) => {
+    async (search: string, filter: VerifiedFilter, page = 1) => {
       if (!isAdmin) return;
       setLoadingUsers(true);
       setUsersError(null);
@@ -228,11 +229,19 @@ const AdminPage = () => {
         if (search.trim()) params.set("search", search.trim());
         if (filter === "verified") params.set("verified", "true");
         if (filter === "unverified") params.set("verified", "false");
+        params.set("page", String(page));
         const query = params.toString();
-        const res = await apiClient<ApiEnvelope<AdminUser[]> | AdminUser[]>(
+        const res = await apiClient<ApiEnvelope<User[]> | User[]>(
           `/admin/users${query ? `?${query}` : ""}`
         );
         setUsers(extractList(res));
+        if (!Array.isArray(res) && res?.pagination) {
+          setUsersPagination(res.pagination);
+          setUsersPage(res.pagination.page);
+        } else {
+          setUsersPagination(null);
+          setUsersPage(page);
+        }
       } catch (err) {
         setUsersError(
           err instanceof Error ? err.message : "Could not load users."
@@ -252,7 +261,7 @@ const AdminPage = () => {
       void loadModerators();
       void loadModeratorUsers("");
     } else if (activeTab === "users") {
-      void loadUsers(userSearchInput, verifiedFilter);
+      void loadUsers(userSearchInput, verifiedFilter, 1);
     }
     // Intentionally omit userSearchInput so typing does not re-fetch on every keystroke.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -466,11 +475,11 @@ const AdminPage = () => {
     }
   };
 
-  const handleVerifyUserEmail = async (targetUser: AdminUser) => {
+  const handleVerifyUserEmail = async (targetUser: User) => {
     setVerifyingUserId(targetUser.id);
     setNotice(null);
     try {
-      const res = await apiClient<ApiEnvelope<AdminUser> | AdminUser>(
+      const res = await apiClient<ApiEnvelope<User> | User>(
         `/admin/users/${targetUser.id}/verify`,
         { method: "POST" }
       );
@@ -506,12 +515,12 @@ const AdminPage = () => {
 
   const handleUsersSearchSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    void loadUsers(userSearchInput, verifiedFilter);
+    void loadUsers(userSearchInput, verifiedFilter, 1);
   };
 
   const handleVerifiedFilterChange = (nextFilter: VerifiedFilter) => {
     setVerifiedFilter(nextFilter);
-    void loadUsers(userSearchInput, nextFilter);
+    void loadUsers(userSearchInput, nextFilter, 1);
   };
 
   if (authLoading) {
@@ -608,7 +617,7 @@ const AdminPage = () => {
             else if (activeTab === "moderators") {
               void loadModerators();
               void loadModeratorUsers(modUserSearch);
-            } else void loadUsers(userSearchInput, verifiedFilter);
+            } else void loadUsers(userSearchInput, verifiedFilter, usersPage);
           }}
           className="self-start"
         >
@@ -780,7 +789,7 @@ const AdminPage = () => {
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleCourseDepartment(dept.id)}
-                            className="h-4 w-4 accent-[#0f5c52] cursor-pointer"
+                            className="h-4 w-4 accent-accent cursor-pointer"
                           />
                           <span className="truncate">{dept.name}</span>
                         </label>
@@ -1122,7 +1131,7 @@ const AdminPage = () => {
               <h2 className="font-serif text-base font-medium text-ink">
                 Accounts
               </h2>
-              <CodePill>{users.length}</CodePill>
+              <CodePill>{usersPagination?.total ?? users.length}</CodePill>
             </div>
             {loadingUsers ? (
               <div className="space-y-3 p-5">
@@ -1137,9 +1146,9 @@ const AdminPage = () => {
               <ul className="divide-y divide-border">
                 {users.map((account) => {
                   const isEmailVerified = Boolean(account.emailVerifiedAt);
-                  const showPendingAlumni =
-                    !isEmailVerified &&
-                    (account.isAlumnus || Boolean(account.hasPendingAlumniRequest));
+                  const showPendingAlumni = Boolean(
+                    account.hasPendingAlumniRequest
+                  );
 
                   return (
                     <li
@@ -1210,6 +1219,43 @@ const AdminPage = () => {
                 })}
               </ul>
             )}
+            {usersPagination && usersPagination.totalPages > 1 ? (
+              <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3.5">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={loadingUsers || usersPage <= 1}
+                  onClick={() =>
+                    void loadUsers(
+                      userSearchInput,
+                      verifiedFilter,
+                      usersPage - 1
+                    )
+                  }
+                >
+                  Previous
+                </Button>
+                <span className="text-xs text-ink-secondary tabular-nums">
+                  Page {usersPage} of {usersPagination.totalPages}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={
+                    loadingUsers || usersPage >= usersPagination.totalPages
+                  }
+                  onClick={() =>
+                    void loadUsers(
+                      userSearchInput,
+                      verifiedFilter,
+                      usersPage + 1
+                    )
+                  }
+                >
+                  Next
+                </Button>
+              </div>
+            ) : null}
           </div>
         </section>
       )}

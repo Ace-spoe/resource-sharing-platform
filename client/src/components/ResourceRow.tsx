@@ -18,12 +18,7 @@ import {
 } from "../utils/archive";
 import { CodePill, VerificationBadge } from "./ui";
 
-export type StudyResourceLike = StudyResource & {
-  /** Backend Prisma field alias while types/api.ts uses averageRating */
-  avgRating?: number | null;
-  /** Backend Prisma field alias while types/api.ts uses fileName */
-  originalFilename?: string | null;
-};
+export type StudyResourceLike = StudyResource;
 
 export interface ResourceRowProps {
   resource: StudyResourceLike;
@@ -38,10 +33,20 @@ const TYPE_ICONS: Record<ResourceType, typeof FileText> = {
   other: File,
 };
 
-function getAverageRating(resource: StudyResourceLike): number | null {
-  if (typeof resource.averageRating === "number") return resource.averageRating;
-  if (typeof resource.avgRating === "number") return resource.avgRating;
+function parseNumericRating(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim() !== "") {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
   return null;
+}
+
+function getAverageRating(resource: StudyResourceLike): number | null {
+  return (
+    parseNumericRating(resource.avgRating) ??
+    parseNumericRating(resource.averageRating)
+  );
 }
 
 export function ResourceRow({

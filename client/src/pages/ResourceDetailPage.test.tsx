@@ -334,4 +334,39 @@ describe("ResourceDetailPage", () => {
     });
     expect(screen.getByText(/marked as verified/i)).toBeInTheDocument();
   });
+
+  it("coerces string avgRating from Prisma Decimal without throwing", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/api/resources/res-123/ratings")) {
+        return jsonResponse({
+          success: true,
+          data: {
+            ...sampleRatingsPayload,
+            avgRating: "4.50",
+            ratingCount: 2,
+          },
+        });
+      }
+      if (url.endsWith("/api/resources/res-123")) {
+        return jsonResponse({
+          success: true,
+          data: {
+            ...sampleResource,
+            avgRating: "4.50",
+            ratingCount: 2,
+          },
+        });
+      }
+      return jsonResponse({ success: false, message: "Unexpected call" }, 404);
+    });
+
+    renderDetailPage();
+
+    expect(
+      await screen.findByRole("heading", { name: "Algorithms Midterm Exam" })
+    ).toBeInTheDocument();
+    expect(await screen.findByText("4.5")).toBeInTheDocument();
+    expect(screen.getByText("2 ratings")).toBeInTheDocument();
+  });
 });

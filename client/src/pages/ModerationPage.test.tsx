@@ -68,7 +68,7 @@ const unverifiedResource = {
   semester: "semester_1",
   examType: "midterm",
   teacherName: "Dr. Kebede",
-  fileName: "midterm-2024.pdf",
+  originalFilename: "midterm-original-2024.pdf",
   fileSize: 204800,
   verificationStatus: "unverified",
   uploader: { id: "u-student", name: "Sara Student" },
@@ -182,6 +182,9 @@ describe("ModerationPage", () => {
       name: /csc101 midterm exam 2024/i,
     });
     expect(resourceLink).toHaveAttribute("href", "/resources/res-1");
+    expect(
+      screen.getByText("midterm-original-2024.pdf (200 KB)")
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: /^verify$/i }));
 

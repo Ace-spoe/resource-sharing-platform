@@ -242,4 +242,60 @@ describe("UploadResourcePage", () => {
     expect(formData.get("tags")).toBe("threads,scheduling");
     expect(formData.get("file")).toBeInstanceOf(File);
   });
+
+  it("shows a clean error banner without a broken link when 409 has no existingResource", async () => {
+    const user = userEvent.setup({ delay: null });
+
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+
+      if (url.endsWith("/api/users/me")) {
+        return jsonResponse({ success: true, data: verifiedUser });
+      }
+      if (url.endsWith("/api/courses")) {
+        return jsonResponse({ success: true, data: courses });
+      }
+      if (url.endsWith("/api/resources") && method === "POST") {
+        return jsonResponse(
+          {
+            success: false,
+            message: "This file matches a taken-down resource and cannot be re-uploaded.",
+            data: null,
+          },
+          409
+        );
+      }
+      return jsonResponse({ success: false, message: "Unexpected call" }, 404);
+    });
+
+    renderUploadPage("/upload", "jwt-verified");
+
+    const fileInput = (await screen.findByLabelText(
+      /resource file/i
+    )) as HTMLInputElement;
+    const pdfFile = new File(["%PDF-1.4 mock"], "blocked.pdf", {
+      type: "application/pdf",
+    });
+    await user.upload(fileInput, pdfFile);
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole("option", { name: /CSC101/i })
+      ).toBeInTheDocument();
+    });
+    await user.selectOptions(screen.getByLabelText(/^course/i), "course-csc101");
+    await user.type(screen.getByLabelText(/^title/i), "Re-upload Attempt");
+    await user.click(
+      screen.getByRole("button", { name: /upload study resource/i })
+    );
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      /this file matches a taken-down resource and cannot be re-uploaded\./i
+    );
+    expect(
+      screen.queryByRole("link", { name: /view existing/i })
+    ).not.toBeInTheDocument();
+  });
 });

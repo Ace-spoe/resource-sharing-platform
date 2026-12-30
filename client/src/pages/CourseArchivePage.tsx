@@ -684,7 +684,7 @@ const CourseArchivePage = () => {
                   id="other-materials-heading"
                   className="font-serif text-2xl font-medium text-ink"
                 >
-                  Other materials
+                  Other Study Resources
                 </h2>
                 <span className="font-mono text-xs text-ink-muted tabular-nums">
                   {otherResources.length}

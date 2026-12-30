@@ -84,7 +84,7 @@ export function formatExamType(examType?: string | null): string {
       return "Other";
     case "non_exam":
     case "unclassified":
-      return "Non-exam materials";
+      return "Non-exam resources";
     default:
       return sentenceCaseFallback(examType);
   }

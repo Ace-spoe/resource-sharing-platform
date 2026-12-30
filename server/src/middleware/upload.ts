@@ -24,7 +24,7 @@ const fileFilter = (
   } else {
     cb(
       new Error(
-        "Invalid file type. Only JPEG, PNG, PDF, and Word documents are allowed!"
+        "Invalid file type. Only JPEG, PNG, WebP, PDF, Word, and PowerPoint files are allowed!"
       )
     );
   }

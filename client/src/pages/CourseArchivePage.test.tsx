@@ -41,7 +41,7 @@ const COURSE_ARCHIVE_FIXTURE = {
                     teacherName: "Dr. Abebe",
                     fileSize: 204800,
                     verificationStatus: "verified",
-                    avgRating: 4.5,
+                    avgRating: "4.50",
                     ratingCount: 6,
                     createdAt: "2025-01-10T00:00:00.000Z",
                   },

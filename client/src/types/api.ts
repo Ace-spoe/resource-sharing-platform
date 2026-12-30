@@ -76,6 +76,7 @@ export interface User {
   emailVerifiedAt: string | null;
   backupEmail?: string | null;
   isAlumnus: boolean;
+  hasPendingAlumniRequest?: boolean;
   graduationYear?: number | null;
   moderatorScopes?: ModeratorScope[];
   createdAt?: string | null;
@@ -99,6 +100,8 @@ export interface StudyResource {
   examType?: ExamType | null;
   teacherName?: string | null;
   fileUrl?: string | null;
+  originalFilename?: string | null;
+  /** Optional alias while migrating legacy fixtures */
   fileName?: string | null;
   fileSize?: number | null;
   mimeType?: string | null;
@@ -107,10 +110,14 @@ export interface StudyResource {
   verifiedById?: string | null;
   verifiedAt?: string | null;
   takedownReason?: string | null;
-  averageRating?: number | null;
+  avgRating?: number | string | null;
+  /** Optional alias while migrating legacy fixtures */
+  averageRating?: number | string | null;
   ratingCount?: number;
   tags?: Array<TagItem | string>;
-  uploadedBy?: Pick<User, "id" | "name" | "isAlumnus"> | null;
+  uploader?: { id: string; name: string | null; isAlumnus?: boolean } | null;
+  /** Optional alias while migrating legacy fixtures */
+  uploadedBy?: { id: string; name: string | null; isAlumnus?: boolean } | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -122,12 +129,12 @@ export interface MissingExamSlot {
 }
 
 export interface ArchiveExamGroup {
-  examType: ExamType | "unclassified";
+  examType: ExamType | "non_exam" | "unclassified";
   resources: StudyResource[];
 }
 
 export interface ArchiveSemesterGroup {
-  semester: Semester | "unclassified";
+  semester: Semester | "unspecified" | "unclassified";
   examGroups: ArchiveExamGroup[];
 }
 
@@ -140,16 +147,17 @@ export interface ArchiveResponse {
   course: Course;
   years: ArchiveYearGroup[];
   missingExams: MissingExamSlot[];
-  otherResources: StudyResource[];
+  totalResources: number;
+  otherResources?: StudyResource[];
 }
 
 export interface ResourceRating {
   id: string;
   resourceId: string;
-  userId: string;
+  userId?: string;
   score: number;
   review?: string | null;
-  user?: Pick<User, "id" | "name" | "isAlumnus"> | null;
+  user?: { id?: string; name: string | null; isAlumnus?: boolean } | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -157,6 +165,8 @@ export interface ResourceRating {
 export interface AlumniRequest {
   id: string;
   userId: string;
+  name: string;
+  email: string;
   graduationYear: number;
   departmentId?: string | null;
   note?: string | null;

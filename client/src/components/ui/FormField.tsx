@@ -273,7 +273,7 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
           className={[
             controlBaseClasses,
             controlStateClasses(Boolean(error)),
-            "cursor-pointer",
+            "h-11 appearance-none cursor-pointer pr-10",
             className,
           ]
             .filter(Boolean)

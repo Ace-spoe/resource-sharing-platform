@@ -403,7 +403,7 @@ const SearchPage = () => {
 
   return (
     <div className="space-y-6">
-      <header className="space-y-2">
+      <div className="space-y-2">
         <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
           Search archive
         </h1>
@@ -411,7 +411,7 @@ const SearchPage = () => {
           Filter Study Resources by Department, Course, academic year, semester,
           exam type, teacher, or Verification Status.
         </p>
-      </header>
+      </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <form
@@ -477,12 +477,13 @@ const SearchPage = () => {
             </label>
             <select
               id="search-sort-select"
+              aria-label="Sort results"
               value={urlSort}
               onChange={(event) => updateParams({ sort: event.target.value })}
               className={[
                 controlBaseClasses,
                 controlStateClasses(false),
-                "w-auto min-w-36 cursor-pointer py-2 text-sm",
+                "h-11 w-auto min-w-36 appearance-none cursor-pointer py-2 pr-10 text-sm",
               ].join(" ")}
             >
               {SORT_OPTIONS.map((option) => (

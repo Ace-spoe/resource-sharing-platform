@@ -325,7 +325,7 @@ const CourseArchivePage = () => {
         </ol>
       </nav>
 
-      <header className="rounded-xl border border-border bg-surface p-5 sm:p-6">
+      <div className="rounded-xl border border-border bg-surface p-5 sm:p-6">
         <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center gap-2.5">
@@ -364,7 +364,7 @@ const CourseArchivePage = () => {
             <span>Upload to this course</span>
           </Link>
         </div>
-      </header>
+      </div>
 
       {missingExams.length > 0 ? (
         <section
@@ -419,7 +419,7 @@ const CourseArchivePage = () => {
       <section aria-label="Filter course archive" className="space-y-3">
         <form
           onSubmit={handleFilterSubmit}
-          className="grid gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+          className="grid items-center gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
         >
           <div className="relative">
             <label htmlFor="archive-filter-search" className="sr-only">
@@ -450,12 +450,13 @@ const CourseArchivePage = () => {
             </label>
             <select
               id="archive-filter-type"
+              aria-label="Filter by resource type"
               value={appliedType}
               onChange={(event) => setAppliedType(event.target.value)}
               className={[
                 controlBaseClasses,
                 controlStateClasses(false),
-                "cursor-pointer text-sm",
+                "h-11 appearance-none cursor-pointer pr-10 text-sm",
               ].join(" ")}
             >
               <option value="">All resource types</option>

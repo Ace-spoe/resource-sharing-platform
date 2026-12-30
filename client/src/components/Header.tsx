@@ -75,9 +75,17 @@ const Header = () => {
             <NavLink to="/search" className={navLinkClass}>
               Search
             </NavLink>
-            <NavLink to={uploadTarget} className={navLinkClass}>
+            <Link
+              to={uploadTarget}
+              className={navLinkClass({
+                isActive: location.pathname === "/upload",
+              })}
+              aria-current={
+                location.pathname === "/upload" ? "page" : undefined
+              }
+            >
               Upload
-            </NavLink>
+            </Link>
             {isModerator ? (
               <NavLink to="/moderation" className={navLinkClass}>
                 Moderation
@@ -151,9 +159,17 @@ const Header = () => {
             <NavLink to="/search" className={mobileNavLinkClass}>
               Search
             </NavLink>
-            <NavLink to={uploadTarget} className={mobileNavLinkClass}>
+            <Link
+              to={uploadTarget}
+              className={mobileNavLinkClass({
+                isActive: location.pathname === "/upload",
+              })}
+              aria-current={
+                location.pathname === "/upload" ? "page" : undefined
+              }
+            >
               Upload
-            </NavLink>
+            </Link>
             {isModerator ? (
               <NavLink to="/moderation" className={mobileNavLinkClass}>
                 Moderation

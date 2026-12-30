@@ -248,7 +248,7 @@ const AlumniRequestPage = () => {
               hint={
                 departmentsError
                   ? "Departments could not be loaded. You may still submit without selecting one."
-                  : undefined
+                  : "Optional if unsure."
               }
             >
               <option value="">Select a Department</option>

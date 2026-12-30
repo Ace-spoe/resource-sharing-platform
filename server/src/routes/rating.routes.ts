@@ -1,0 +1,162 @@
+import { Router, type RequestHandler } from "express";
+import type { PrismaClient } from "../db/prisma";
+import { recalculate } from "../utils/recalculate";
+
+function getParamId(params: object, key = "id"): string {
+  const value = (params as Record<string, string | string[] | undefined>)[key];
+  return typeof value === "string" ? value : "";
+}
+
+export interface RatingRouterDeps {
+  getPrisma: () => PrismaClient;
+  authMiddleware: RequestHandler;
+}
+
+export function createRatingRouter({
+  getPrisma,
+  authMiddleware,
+}: RatingRouterDeps): Router {
+  const router = Router({ mergeParams: true });
+
+  router.get("/", async (req, res, next) => {
+    try {
+      const id = getParamId(req.params);
+
+      const resourceWithRatings = await getPrisma().resource.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          title: true,
+          resourceType: true,
+          ratings: {
+            select: {
+              id: true,
+              user: { select: { name: true } },
+              review: true,
+              score: true,
+              createdAt: true,
+            },
+            orderBy: { createdAt: "desc" },
+          },
+        },
+      });
+
+      if (!resourceWithRatings) {
+        res.status(404).json({ success: false, message: "Resource not found" });
+        return;
+      }
+
+      res.json({
+        success: true,
+        message: "Rating of the resource retrieved successfully!",
+        data: resourceWithRatings,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.put("/", authMiddleware, async (req, res, next) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "Not authenticated" });
+        return;
+      }
+
+      const resourceId = getParamId(req.params);
+      const { id: userId } = req.user;
+      const { score, review } = (req.body ?? {}) as {
+        score?: unknown;
+        review?: unknown;
+      };
+
+      if (
+        typeof score !== "number" ||
+        !Number.isInteger(score) ||
+        score < 1 ||
+        score > 5
+      ) {
+        res.status(400).json({
+          success: false,
+          message: "Score must be a whole number between 1 and 5",
+        });
+        return;
+      }
+      if (review != null && typeof review !== "string") {
+        res
+          .status(400)
+          .json({ success: false, message: "review must be a string" });
+        return;
+      }
+
+      const prisma = getPrisma();
+      const resource = await prisma.resource.findUnique({
+        where: { id: resourceId },
+        select: { id: true },
+      });
+      if (!resource) {
+        res
+          .status(404)
+          .json({ success: false, message: "The resource does not exist" });
+        return;
+      }
+
+      const cleanReview = review?.trim() || null;
+
+      const rating = await prisma.$transaction(async (tx) => {
+        const saved = await tx.rating.upsert({
+          where: { resourceId_userId: { resourceId, userId } },
+          update: { score, review: cleanReview },
+          create: { resourceId, userId, score, review: cleanReview },
+        });
+        await recalculate(tx, resourceId);
+        return saved;
+      });
+
+      res.json({
+        success: true,
+        message: "Rating saved",
+        data: rating,
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  router.delete("/", authMiddleware, async (req, res, next) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "Not authenticated" });
+        return;
+      }
+
+      const resourceId = getParamId(req.params);
+      const { id: userId } = req.user;
+      const prisma = getPrisma();
+
+      const resource = await prisma.resource.findUnique({
+        where: { id: resourceId },
+        select: { id: true },
+      });
+      if (!resource) {
+        res
+          .status(404)
+          .json({ success: false, message: "The resource does not exist" });
+        return;
+      }
+
+      await prisma.$transaction(async (tx) => {
+        await tx.rating.delete({
+          where: { resourceId_userId: { resourceId, userId } },
+        });
+        await recalculate(tx, resourceId);
+      });
+
+      res.status(204).end();
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  return router;
+}

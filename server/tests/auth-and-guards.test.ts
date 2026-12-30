@@ -64,9 +64,13 @@ describe("requireRole", () => {
     assert.equal(noUser.getStatus(), 403);
 
     const wrongRole = createMockRes();
-    guard({ user: { id: "u1", role: "user" } } as Request, wrongRole.res, () => {
-      called = true;
-    });
+    guard(
+      { user: { id: "u1", role: "student" } } as Request,
+      wrongRole.res,
+      () => {
+        called = true;
+      }
+    );
     assert.equal(called, false);
     assert.equal(wrongRole.getStatus(), 403);
   });
@@ -111,7 +115,7 @@ describe("authMiddleware", () => {
   });
 
   it("rejects expired token with 401", () => {
-    const expired = jwt.sign({ id: "u1", role: "user" }, TEST_SECRET, {
+    const expired = jwt.sign({ id: "u1", role: "student" }, TEST_SECRET, {
       expiresIn: -10,
     });
     const mock = createMockRes();
@@ -127,8 +131,25 @@ describe("authMiddleware", () => {
     assert.equal(mock.getStatus(), 401);
   });
 
+  it("rejects token with unknown legacy role with 401", () => {
+    const legacy = jwt.sign({ id: "u1", role: "user" }, TEST_SECRET, {
+      expiresIn: "1h",
+    });
+    const mock = createMockRes();
+    let called = false;
+    middleware(
+      { headers: { authorization: `Bearer ${legacy}` } } as Request,
+      mock.res,
+      () => {
+        called = true;
+      }
+    );
+    assert.equal(called, false);
+    assert.equal(mock.getStatus(), 401);
+  });
+
   it("accepts valid token and sets req.user", () => {
-    const token = jwt.sign({ id: "u1", role: "user" }, TEST_SECRET, {
+    const token = jwt.sign({ id: "u1", role: "student" }, TEST_SECRET, {
       expiresIn: "1h",
     });
     const req = { headers: { authorization: `Bearer ${token}` } } as Request;
@@ -140,7 +161,7 @@ describe("authMiddleware", () => {
     });
 
     assert.equal(called, true);
-    assert.deepEqual(req.user, { id: "u1", role: "user" });
+    assert.deepEqual(req.user, { id: "u1", role: "student" });
   });
 });
 
@@ -154,7 +175,7 @@ describe("login JWT expiry", () => {
           id: "user-123",
           name: "Ada",
           email: "ada@example.edu",
-          role: "user",
+          role: "student",
           password: passwordHash,
           createdAt: new Date(),
         }),
@@ -170,7 +191,7 @@ describe("login JWT expiry", () => {
 
     const decoded = jwt.verify(token, TEST_SECRET) as jwt.JwtPayload;
     assert.equal(decoded.id, "user-123");
-    assert.equal(decoded.role, "user");
+    assert.equal(decoded.role, "student");
     assert.equal((decoded.exp ?? 0) - (decoded.iat ?? 0), 7 * 24 * 3600);
     assert.equal("password" in user, false);
   });
@@ -253,7 +274,7 @@ describe("createApp integration", () => {
         }
       );
 
-      const token = jwt.sign({ id: "u1", role: "user" }, TEST_SECRET, {
+      const token = jwt.sign({ id: "u1", role: "student" }, TEST_SECRET, {
         expiresIn: "1h",
       });
       const form = new FormData();

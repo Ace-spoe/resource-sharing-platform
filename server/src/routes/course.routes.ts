@@ -38,11 +38,7 @@ export function createCourseRouter({
           department?: unknown;
         };
 
-        for (const [name, value] of Object.entries({
-          title,
-          code,
-          department,
-        })) {
+        for (const [name, value] of Object.entries({ title, code })) {
           if (typeof value !== "string" || !value.trim()) {
             res.status(400).json({
               success: false,
@@ -52,11 +48,23 @@ export function createCourseRouter({
           }
         }
 
+        if (
+          department != null &&
+          (typeof department !== "string" || !department.trim())
+        ) {
+          res.status(400).json({
+            success: false,
+            message: "department must be a non-empty string when provided",
+          });
+          return;
+        }
+
         const course = await getPrisma().course.create({
           data: {
             title: (title as string).trim(),
             code: (code as string).trim().toUpperCase(),
-            department: (department as string).trim(),
+            department:
+              typeof department === "string" ? department.trim() : null,
           },
         });
 

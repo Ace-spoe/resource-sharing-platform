@@ -1,6 +1,8 @@
+import type { Role } from "../utils/validation";
+
 export interface AuthUser {
   id: string;
-  role: string;
+  role: Role;
 }
 
 declare global {

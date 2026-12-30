@@ -2,6 +2,11 @@ import type { RequestHandler } from "express";
 import jwt from "jsonwebtoken";
 import { env } from "../config/env";
 import type { AuthUser } from "../types/express";
+import { ROLES, type Role } from "../utils/validation";
+
+function isRole(value: unknown): value is Role {
+  return typeof value === "string" && (ROLES as readonly string[]).includes(value);
+}
 
 function isAuthUser(payload: unknown): payload is AuthUser {
   return (
@@ -10,7 +15,7 @@ function isAuthUser(payload: unknown): payload is AuthUser {
     "id" in payload &&
     "role" in payload &&
     typeof (payload as { id: unknown }).id === "string" &&
-    typeof (payload as { role: unknown }).role === "string"
+    isRole((payload as { role: unknown }).role)
   );
 }
 

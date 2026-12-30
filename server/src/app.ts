@@ -1,6 +1,7 @@
 import cors from "cors";
 import express, { type Express } from "express";
 import {
+  createBrevoEmailAdapter,
   createConsoleEmailAdapter,
   type EmailAdapter,
 } from "./adapters/email";
@@ -13,10 +14,19 @@ import { getDefaultPrisma, type PrismaClient } from "./db/prisma";
 import { createAuthMiddleware } from "./middleware/auth.middleware";
 import errorHandler from "./middleware/errorHandler";
 import notFound from "./middleware/notFound";
+import { createAdminModeratorsRouter } from "./routes/adminModerators.routes";
+import { createAdminUsersRouter } from "./routes/adminUsers.routes";
+import { createAlumniRouter } from "./routes/alumni.routes";
 import { createAuthRouter } from "./routes/auth.routes";
 import { createCourseRouter } from "./routes/course.routes";
+import { createDepartmentRouter } from "./routes/department.routes";
 import { createHealthRouter } from "./routes/health.routes";
+import {
+  createModerationQueueRouter,
+  createModerationResourceRouter,
+} from "./routes/moderation.routes";
 import { createRatingRouter } from "./routes/rating.routes";
+import { createReportRouter } from "./routes/report.routes";
 import { createResourceRouter } from "./routes/resource.routes";
 import { createTagRouter } from "./routes/tag.routes";
 import { createUserRouter } from "./routes/user.routes";
@@ -27,6 +37,7 @@ export interface AppDeps {
   email?: EmailAdapter;
   clientUrl?: string;
   jwtSecret?: string;
+  studentEmailDomains?: string[];
 }
 
 let defaultStorage: StorageAdapter | null = null;
@@ -51,16 +62,39 @@ function getDefaultStorage(): StorageAdapter {
   return defaultStorage;
 }
 
+function createLazyStorageAdapter(): StorageAdapter {
+  return {
+    uploadFile: (buffer, originalname, mimeType) =>
+      getDefaultStorage().uploadFile(buffer, originalname, mimeType),
+    deleteFile: (publicId) => getDefaultStorage().deleteFile(publicId),
+  };
+}
+
+function createDefaultEmailAdapter(): EmailAdapter {
+  if (env.brevoApiKey && env.brevoSenderEmail) {
+    return createBrevoEmailAdapter({
+      apiKey: env.brevoApiKey,
+      senderEmail: env.brevoSenderEmail,
+      senderName: env.brevoSenderName || "CampArc",
+    });
+  }
+  return createConsoleEmailAdapter();
+}
+
 export function createApp(deps: AppDeps = {}): Express {
   const app = express();
   const resolvedClientUrl = deps.clientUrl ?? env.clientUrl;
-  const getPrisma = () => deps.prisma ?? getDefaultPrisma();
-  const getStorage = () => deps.storage ?? getDefaultStorage();
-  const getJwtSecret = () => deps.jwtSecret ?? env.jwtSecret;
-  const emailAdapter: EmailAdapter = deps.email ?? createConsoleEmailAdapter();
+  const prisma = deps.prisma ?? getDefaultPrisma();
+  const getPrisma = () => prisma;
+  const storageAdapter: StorageAdapter =
+    deps.storage ?? createLazyStorageAdapter();
+  const resolvedJwtSecret = deps.jwtSecret ?? env.jwtSecret;
+  const getJwtSecret = () => resolvedJwtSecret;
+  const emailAdapter: EmailAdapter = deps.email ?? createDefaultEmailAdapter();
+  const studentEmailDomains =
+    deps.studentEmailDomains ?? env.studentEmailDomains;
   const authMiddleware = createAuthMiddleware(getJwtSecret);
 
-  // Exposed for future routes/middleware needing transactional email.
   app.locals.email = emailAdapter;
 
   app.disable("x-powered-by");
@@ -73,17 +107,65 @@ export function createApp(deps: AppDeps = {}): Express {
   app.use(express.json({ limit: "1mb" }));
 
   app.use("/health", createHealthRouter(getPrisma));
-  app.use("/api/courses", createCourseRouter({ getPrisma, authMiddleware }));
-  app.use("/api/auth", createAuthRouter({ getPrisma, getJwtSecret }));
+  app.use(
+    "/api/auth",
+    createAuthRouter({
+      getPrisma,
+      getJwtSecret,
+      authMiddleware,
+      email: emailAdapter,
+      studentEmailDomains,
+    })
+  );
   app.use("/api/users", createUserRouter({ getPrisma, authMiddleware }));
   app.use(
-    "/api/resources",
-    createResourceRouter({ getPrisma, getStorage, authMiddleware })
+    "/api/departments",
+    createDepartmentRouter({ prisma, jwtSecret: resolvedJwtSecret })
   );
-  app.use("/api/tags", createTagRouter(getPrisma));
+  app.use(
+    "/api/courses",
+    createCourseRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
   app.use(
     "/api/resources/:id/ratings",
     createRatingRouter({ getPrisma, authMiddleware })
+  );
+  app.use(
+    "/api/resources",
+    createModerationResourceRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use(
+    "/api/resources",
+    createResourceRouter({
+      prisma,
+      storage: storageAdapter,
+      jwtSecret: resolvedJwtSecret,
+    })
+  );
+  app.use(
+    "/api/moderation",
+    createModerationQueueRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use(
+    "/api/reports",
+    createReportRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use("/api/tags", createTagRouter(getPrisma));
+  app.use(
+    "/api/alumni-requests",
+    createAlumniRouter({
+      prisma,
+      email: emailAdapter,
+      jwtSecret: resolvedJwtSecret,
+    })
+  );
+  app.use(
+    "/api/admin/users",
+    createAdminUsersRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use(
+    "/api/admin/moderators",
+    createAdminModeratorsRouter({ prisma, jwtSecret: resolvedJwtSecret })
   );
 
   app.use(notFound);
@@ -92,4 +174,5 @@ export function createApp(deps: AppDeps = {}): Express {
   return app;
 }
 
-export const app = createApp();
+export const app: Express =
+  env.isTest && !env.databaseUrl ? express() : createApp();

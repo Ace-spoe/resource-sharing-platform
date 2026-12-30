@@ -1,5 +1,5 @@
 import { Router, type RequestHandler } from "express";
-import { getUserData } from "../controller/user.controller";
+import { SAFE_USER_SELECT } from "../controller/auth.controller";
 import type { PrismaClient } from "../db/prisma";
 
 export interface UserRouterDeps {
@@ -19,7 +19,10 @@ export function createUserRouter({
         res.status(401).json({ error: "Not authenticated" });
         return;
       }
-      const userData = await getUserData(req.user.id, getPrisma());
+      const userData = await getPrisma().user.findUnique({
+        where: { id: req.user.id },
+        select: SAFE_USER_SELECT,
+      });
       if (!userData) {
         res.status(404).json({ error: "No user with this ID was found!" });
         return;

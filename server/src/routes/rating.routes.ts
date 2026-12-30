@@ -1,5 +1,6 @@
 import { Router, type RequestHandler } from "express";
 import type { PrismaClient } from "../db/prisma";
+import { createRequireVerified } from "../middleware/requireVerified";
 import { recalculate } from "../utils/recalculate";
 
 function getParamId(params: object, key = "id"): string {
@@ -17,6 +18,8 @@ export function createRatingRouter({
   authMiddleware,
 }: RatingRouterDeps): Router {
   const router = Router({ mergeParams: true });
+  const requireVerified: RequestHandler = (req, res, next) =>
+    createRequireVerified(getPrisma())(req, res, next);
 
   router.get("/", async (req, res, next) => {
     try {
@@ -28,6 +31,9 @@ export function createRatingRouter({
           id: true,
           title: true,
           resourceType: true,
+          verificationStatus: true,
+          avgRating: true,
+          ratingCount: true,
           ratings: {
             select: {
               id: true,
@@ -41,22 +47,31 @@ export function createRatingRouter({
         },
       });
 
-      if (!resourceWithRatings) {
+      if (
+        !resourceWithRatings ||
+        resourceWithRatings.verificationStatus === "taken_down"
+      ) {
         res.status(404).json({ success: false, message: "Resource not found" });
         return;
       }
 
+      const { verificationStatus: _status, avgRating, ...publicData } =
+        resourceWithRatings;
+
       res.json({
         success: true,
         message: "Rating of the resource retrieved successfully!",
-        data: resourceWithRatings,
+        data: {
+          ...publicData,
+          avgRating: Number(avgRating),
+        },
       });
     } catch (error) {
       next(error);
     }
   });
 
-  router.put("/", authMiddleware, async (req, res, next) => {
+  router.put("/", authMiddleware, requireVerified, async (req, res, next) => {
     try {
       if (!req.user) {
         res.status(401).json({ success: false, message: "Not authenticated" });
@@ -92,9 +107,9 @@ export function createRatingRouter({
       const prisma = getPrisma();
       const resource = await prisma.resource.findUnique({
         where: { id: resourceId },
-        select: { id: true },
+        select: { id: true, verificationStatus: true },
       });
-      if (!resource) {
+      if (!resource || resource.verificationStatus === "taken_down") {
         res
           .status(404)
           .json({ success: false, message: "The resource does not exist" });
@@ -103,27 +118,35 @@ export function createRatingRouter({
 
       const cleanReview = review?.trim() || null;
 
-      const rating = await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx) => {
         const saved = await tx.rating.upsert({
           where: { resourceId_userId: { resourceId, userId } },
           update: { score, review: cleanReview },
           create: { resourceId, userId, score, review: cleanReview },
         });
         await recalculate(tx, resourceId);
-        return saved;
+        const updatedResource = await tx.resource.findUnique({
+          where: { id: resourceId },
+          select: { avgRating: true, ratingCount: true },
+        });
+        return {
+          ...saved,
+          avgRating: Number(updatedResource?.avgRating ?? 0),
+          ratingCount: updatedResource?.ratingCount ?? 0,
+        };
       });
 
       res.json({
         success: true,
         message: "Rating saved",
-        data: rating,
+        data: result,
       });
     } catch (error) {
       next(error);
     }
   });
 
-  router.delete("/", authMiddleware, async (req, res, next) => {
+  router.delete("/", authMiddleware, requireVerified, async (req, res, next) => {
     try {
       if (!req.user) {
         res.status(401).json({ success: false, message: "Not authenticated" });
@@ -136,9 +159,9 @@ export function createRatingRouter({
 
       const resource = await prisma.resource.findUnique({
         where: { id: resourceId },
-        select: { id: true },
+        select: { id: true, verificationStatus: true },
       });
-      if (!resource) {
+      if (!resource || resource.verificationStatus === "taken_down") {
         res
           .status(404)
           .json({ success: false, message: "The resource does not exist" });

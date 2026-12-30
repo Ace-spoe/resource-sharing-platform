@@ -211,8 +211,25 @@ describe("createApp integration", () => {
       async deleteFile() {},
     };
 
+    const COURSE_ID = "11111111-1111-4111-8111-111111111111";
+
     const fakePrisma = {
       $queryRaw: async () => [{ "?column?": 1 }],
+      user: {
+        findUnique: async () => ({
+          id: "u1",
+          role: "student",
+          isAlumnus: false,
+          emailVerifiedAt: new Date("2026-01-01T00:00:00.000Z"),
+        }),
+      },
+      course: {
+        findUnique: async () => ({
+          id: COURSE_ID,
+          title: "Calculus I",
+          code: "MTH101",
+        }),
+      },
       tag: {
         findMany: async (args: unknown) => {
           lastTagFindManyArgs = args;
@@ -220,19 +237,23 @@ describe("createApp integration", () => {
         },
       },
       resource: {
+        findUnique: async () => null,
         create: async (args: { data: Record<string, unknown> }) => ({
-          id: "res-1",
+          id: "22222222-2222-4222-8222-222222222222",
           title: args.data.title,
           description: args.data.description,
           courseId: args.data.courseId,
           uploaderId: args.data.uploaderId,
           fileUrl: args.data.fileUrl,
           resourceType: args.data.resourceType,
+          verificationStatus: args.data.verificationStatus,
+          contentHash: args.data.contentHash,
           avgRating: 0,
           ratingCount: 0,
           createdAt: new Date("2026-01-01T00:00:00.000Z"),
-          course: { title: "Calculus I", code: "MTH101" },
+          course: { id: COURSE_ID, title: "Calculus I", code: "MTH101", departments: [] },
           uploader: { id: "u1", name: "Ada" },
+          verifiedBy: null,
           tags: [{ tag: { name: "midterm" } }],
         }),
       },
@@ -256,7 +277,7 @@ describe("createApp integration", () => {
       assert.equal(missingRes.status, 404);
 
       const tagRes = await fetch(
-        `${baseUrl}/api/tags?course=course-1&type=notes&tag=Midterm`
+        `${baseUrl}/api/tags?course=${COURSE_ID}&type=notes&tag=Midterm`
       );
       assert.equal(tagRes.status, 200);
       assert.deepEqual(
@@ -265,7 +286,7 @@ describe("createApp integration", () => {
           resourceTags: {
             some: {
               resource: {
-                courseId: "course-1",
+                courseId: COURSE_ID,
                 resourceType: "notes",
                 tags: { some: { tag: { name: "midterm" } } },
               },
@@ -280,7 +301,7 @@ describe("createApp integration", () => {
       const form = new FormData();
       form.append("title", "Calculus Midterm Notes");
       form.append("resourceType", "notes");
-      form.append("courseId", "course-1");
+      form.append("courseId", COURSE_ID);
       form.append("tags", "Midterm");
       form.append(
         "file",
@@ -297,10 +318,11 @@ describe("createApp integration", () => {
       assert.equal(createRes.status, 201);
       const payload = (await createRes.json()) as {
         success: boolean;
-        data: { tags: string[]; title: string };
+        data: { tags: string[]; title: string; verificationStatus: string };
       };
       assert.equal(payload.success, true);
       assert.equal(payload.data.title, "Calculus Midterm Notes");
+      assert.equal(payload.data.verificationStatus, "unverified");
       assert.deepEqual(payload.data.tags, ["midterm"]);
       assert.deepEqual(uploadedFiles, ["midterm.pdf"]);
     });

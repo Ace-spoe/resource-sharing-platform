@@ -1,4 +1,4 @@
-import { app } from "./app";
+import { createApp } from "./app";
 import { env } from "./config/env";
 import { getDefaultPrisma } from "./db/prisma";
 
@@ -6,6 +6,7 @@ async function start(): Promise<void> {
   const prisma = getDefaultPrisma();
   await prisma.$connect();
 
+  const app = createApp({ prisma });
   const server = app.listen(env.port, () => {
     console.log(`Server listening on port ${env.port}`);
   });

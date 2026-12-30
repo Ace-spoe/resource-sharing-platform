@@ -1,55 +1,176 @@
-import { Router, type RequestHandler } from "express";
-import type { Prisma, ResourceType } from "../../generated/prisma/client.ts";
+import { Router, type Request } from "express";
+import jwt from "jsonwebtoken";
+import type {
+  ExamType,
+  Prisma,
+  ResourceType,
+  Semester,
+} from "../../generated/prisma/client.ts";
 import type { StorageAdapter, UploadResult } from "../adapters/storage";
+import { env } from "../config/env";
 import type { PrismaClient } from "../db/prisma";
+import { createAuthMiddleware } from "../middleware/auth.middleware";
+import { createRequireVerified } from "../middleware/requireVerified";
 import upload from "../middleware/upload";
+import type { AuthUser } from "../types/express";
+import { formatResource } from "../utils/archive";
 import { parseTags } from "../utils/parseTags";
+import {
+  computeContentHash,
+  EXAM_TYPES,
+  isValidUuid,
+  normalizeAcademicYear,
+  RESOURCE_TYPES,
+  ROLES,
+  type Role,
+  SEMESTERS,
+} from "../utils/validation";
 
 const HIDDEN = { publicId: true } as const;
+const MAX_TEACHER_NAME_LENGTH = 120;
+const MAX_TAGS = 5;
+const MAX_TAG_LENGTH = 30;
 
-const WITH_TAGS = {
+const RESOURCE_INCLUDE = {
+  course: {
+    select: {
+      id: true,
+      title: true,
+      code: true,
+      departments: {
+        select: {
+          department: {
+            select: { id: true, name: true, slug: true },
+          },
+        },
+      },
+    },
+  },
+  uploader: { select: { id: true, name: true } },
+  verifiedBy: { select: { id: true, name: true } },
   tags: { select: { tag: { select: { name: true } } } },
 } as const;
 
-const RESOURCE_INCLUDE = {
-  course: { select: { title: true, code: true } },
-  uploader: { select: { id: true, name: true } },
-  ...WITH_TAGS,
-} as const;
-
-interface ResourceWithTags {
-  tags: Array<{ tag: { name: string } }>;
-  [key: string]: unknown;
-}
-
-function formatResource<T extends ResourceWithTags>(resource: T) {
-  return {
-    ...resource,
-    tags: resource.tags.map((rt) => rt.tag.name),
-  };
+export interface ResourceRouterDeps {
+  prisma: PrismaClient;
+  storage: StorageAdapter;
+  jwtSecret?: string;
 }
 
 function getParamId(value: string | string[] | undefined): string {
   return typeof value === "string" ? value : "";
 }
 
-export interface ResourceRouterDeps {
-  getPrisma: () => PrismaClient;
-  getStorage: () => StorageAdapter;
-  authMiddleware: RequestHandler;
+function isRole(value: unknown): value is Role {
+  return (
+    typeof value === "string" && (ROLES as readonly string[]).includes(value)
+  );
 }
 
-export function createResourceRouter({
-  getPrisma,
-  getStorage,
-  authMiddleware,
-}: ResourceRouterDeps): Router {
+function tryGetOptionalUser(
+  req: Request,
+  getSecret: () => string
+): AuthUser | null {
+  if (req.user) return req.user;
+
+  const authHeader = req.headers.authorization ?? "";
+  const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : null;
+  if (!token) return null;
+
+  try {
+    const secret = getSecret();
+    if (!secret) return null;
+    const decoded = jwt.verify(token, secret, { algorithms: ["HS256"] });
+    if (
+      typeof decoded === "object" &&
+      decoded !== null &&
+      "id" in decoded &&
+      "role" in decoded &&
+      typeof (decoded as { id: unknown }).id === "string" &&
+      isRole((decoded as { role: unknown }).role)
+    ) {
+      return {
+        id: (decoded as { id: string }).id,
+        role: (decoded as { role: Role }).role,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function parseInputTags(input: unknown): string[] {
+  if (Array.isArray(input)) {
+    const cleaned = input
+      .filter((item): item is string => typeof item === "string")
+      .map((tag) => tag.trim().toLowerCase())
+      .filter((tag) => tag.length > 0);
+    return [...new Set(cleaned)];
+  }
+  return parseTags(input);
+}
+
+function buildSafeDownloadUrl(fileUrl: string): string | null {
+  if (
+    !fileUrl.startsWith("https://") &&
+    !fileUrl.startsWith("http://")
+  ) {
+    return null;
+  }
+
+  // Never rewrite Cloudinary /raw/upload/ paths; only add fl_attachment on /image/upload/.
+  if (
+    fileUrl.includes("res.cloudinary.com/") &&
+    fileUrl.includes("/image/upload/") &&
+    !fileUrl.includes("/image/upload/fl_attachment")
+  ) {
+    return fileUrl.replace("/image/upload/", "/image/upload/fl_attachment/");
+  }
+
+  return fileUrl;
+}
+
+async function canModerateResource(
+  prisma: PrismaClient,
+  user: AuthUser,
+  resource: {
+    courseId: string;
+    course: { departments: Array<{ departmentId?: string; department?: { id: string } }> };
+  }
+): Promise<boolean> {
+  if (user.role === "admin") return true;
+  if (user.role !== "moderator") return false;
+
+  const deptIds = resource.course.departments
+    .map((link) => link.departmentId ?? link.department?.id)
+    .filter((id): id is string => typeof id === "string" && id.length > 0);
+
+  const scope = await prisma.moderatorScope.findFirst({
+    where: {
+      userId: user.id,
+      OR: [
+        { courseId: resource.courseId },
+        ...(deptIds.length > 0 ? [{ departmentId: { in: deptIds } }] : []),
+      ],
+    },
+    select: { id: true },
+  });
+
+  return scope !== null;
+}
+
+export function createResourceRouter(deps: ResourceRouterDeps): Router {
+  const { prisma, storage } = deps;
+  const getSecret = () => deps.jwtSecret ?? env.jwtSecret;
+  const authMiddleware = createAuthMiddleware(getSecret);
+  const requireVerified = createRequireVerified(prisma);
   const router = Router();
 
   async function destroyFile(publicId: string | null): Promise<void> {
     if (!publicId) return;
     try {
-      await getStorage().deleteFile(publicId);
+      await storage.deleteFile(publicId);
     } catch (error) {
       console.error("Storage cleanup failed for", publicId, error);
     }
@@ -59,6 +180,7 @@ export function createResourceRouter({
   router.post(
     "/",
     authMiddleware,
+    requireVerified,
     upload.single("file"),
     async (req, res, next) => {
       let uploaded: UploadResult | null = null;
@@ -69,7 +191,16 @@ export function createResourceRouter({
         }
 
         const body = (req.body ?? {}) as Record<string, unknown>;
-        const { title, description, resourceType, courseId } = body;
+        const {
+          title,
+          description,
+          resourceType,
+          courseId,
+          academicYear,
+          semester,
+          examType,
+          teacherName,
+        } = body;
 
         if (typeof title !== "string" || !title.trim()) {
           res.status(400).json({
@@ -78,16 +209,21 @@ export function createResourceRouter({
           });
           return;
         }
-        if (typeof resourceType !== "string" || !resourceType) {
-          res
-            .status(400)
-            .json({ success: false, message: "resourceType is required" });
+        if (
+          typeof resourceType !== "string" ||
+          !(RESOURCE_TYPES as readonly string[]).includes(resourceType)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `resourceType must be one of: ${RESOURCE_TYPES.join(", ")}`,
+          });
           return;
         }
-        if (typeof courseId !== "string" || !courseId) {
-          res
-            .status(400)
-            .json({ success: false, message: "courseId is required" });
+        if (typeof courseId !== "string" || !isValidUuid(courseId)) {
+          res.status(400).json({
+            success: false,
+            message: "courseId must be a valid UUID",
+          });
           return;
         }
         if (description != null && typeof description !== "string") {
@@ -97,19 +233,89 @@ export function createResourceRouter({
           return;
         }
 
-        const tagNames = parseTags(body.tags);
+        let normalizedYear: string | null = null;
+        if (academicYear != null && academicYear !== "") {
+          if (typeof academicYear !== "string") {
+            res.status(400).json({
+              success: false,
+              message: "academicYear must be a string",
+            });
+            return;
+          }
+          normalizedYear = normalizeAcademicYear(academicYear);
+          if (!normalizedYear) {
+            res.status(400).json({
+              success: false,
+              message:
+                "academicYear must be a valid year or range (e.g., 2024 or 2024/25)",
+            });
+            return;
+          }
+        }
 
-        if (tagNames.length > 5) {
+        let validatedSemester: Semester | null = null;
+        if (semester != null && semester !== "") {
+          if (
+            typeof semester !== "string" ||
+            !(SEMESTERS as readonly string[]).includes(semester)
+          ) {
+            res.status(400).json({
+              success: false,
+              message: `semester must be one of: ${SEMESTERS.join(", ")}`,
+            });
+            return;
+          }
+          validatedSemester = semester as Semester;
+        }
+
+        let validatedExamType: ExamType | null = null;
+        if (examType != null && examType !== "") {
+          if (
+            typeof examType !== "string" ||
+            !(EXAM_TYPES as readonly string[]).includes(examType)
+          ) {
+            res.status(400).json({
+              success: false,
+              message: `examType must be one of: ${EXAM_TYPES.join(", ")}`,
+            });
+            return;
+          }
+          validatedExamType = examType as ExamType;
+        }
+
+        let cleanedTeacherName: string | null = null;
+        if (teacherName != null && teacherName !== "") {
+          if (typeof teacherName !== "string") {
+            res.status(400).json({
+              success: false,
+              message: "teacherName must be a string",
+            });
+            return;
+          }
+          const trimmedTeacher = teacherName.trim();
+          if (trimmedTeacher.length > MAX_TEACHER_NAME_LENGTH) {
+            res.status(400).json({
+              success: false,
+              message: `teacherName must be ${MAX_TEACHER_NAME_LENGTH} characters or fewer`,
+            });
+            return;
+          }
+          cleanedTeacherName = trimmedTeacher || null;
+        }
+
+        const tagNames = parseInputTags(body.tags);
+
+        if (tagNames.length > MAX_TAGS) {
           res.status(400).json({
             success: false,
-            message: "A resource can have at most 5 tags",
+            message: `A resource can have at most ${MAX_TAGS} tags`,
           });
           return;
         }
-        if (tagNames.some((name) => name.length > 30)) {
+        if (tagNames.some((name) => name.length > MAX_TAG_LENGTH)) {
           res.status(400).json({
             success: false,
-            message: "Each tag must be 30 characters or fewer",
+            message: `Each tag must be ${MAX_TAG_LENGTH} characters or fewer`,
           });
           return;
         }
@@ -121,19 +327,67 @@ export function createResourceRouter({
           return;
         }
 
-        uploaded = await getStorage().uploadFile(
+        const trimmedCourseId = courseId.trim();
+        const courseExists = await prisma.course.findUnique({
+          where: { id: trimmedCourseId },
+          select: { id: true },
+        });
+        if (!courseExists) {
+          res.status(404).json({
+            success: false,
+            message: "Course not found",
+          });
+          return;
+        }
+
+        // SHA-256 deduplication BEFORE uploading to storage
+        const contentHash = computeContentHash(req.file.buffer);
+        const existingResource = await prisma.resource.findUnique({
+          where: { contentHash },
+          include: {
+            course: { select: { id: true, code: true, title: true } },
+          },
+        });
+
+        if (existingResource) {
+          res.status(409).json({
+            success: false,
+            message: "This file has already been uploaded.",
+            data: {
+              existingResource: {
+                id: existingResource.id,
+                title: existingResource.title,
+                courseId: existingResource.courseId,
+                verificationStatus: existingResource.verificationStatus,
+                course: existingResource.course,
+              },
+            },
+          });
+          return;
+        }
+
+        uploaded = await storage.uploadFile(
           req.file.buffer,
           req.file.originalname,
           req.file.mimetype
         );
 
-        const newResource = await getPrisma().resource.create({
+        const newResource = await prisma.resource.create({
           data: {
             title: title.trim(),
             description: description?.trim() || null,
             resourceType: resourceType as ResourceType,
-            courseId,
+            courseId: trimmedCourseId,
             uploaderId: req.user.id,
+            academicYear: normalizedYear,
+            semester: validatedSemester,
+            examType: validatedExamType,
+            teacherName: cleanedTeacherName,
+            contentHash,
+            verificationStatus: "unverified",
+            originalFilename: req.file.originalname,
+            mimeType: req.file.mimetype || null,
+            fileSize: req.file.size ?? req.file.buffer.length,
             fileUrl: uploaded.secure_url,
             publicId: uploaded.public_id,
             tags: {
@@ -167,14 +421,22 @@ export function createResourceRouter({
   router.get("/", async (req, res, next) => {
     try {
       const {
+        department,
         course,
         type,
+        academicYear,
+        semester,
+        examType,
+        teacherName,
         tag,
+        verificationStatus,
         search,
         sort = "newest",
         page = "1",
         limit = "10",
       } = req.query;
+
+      const requester = tryGetOptionalUser(req, getSecret);
 
       const pageStr = typeof page === "string" ? page : "1";
       const limitStr = typeof limit === "string" ? limit : "10";
@@ -186,18 +448,108 @@ export function createResourceRouter({
 
       const where: Prisma.ResourceWhereInput = {};
 
-      if (typeof course === "string" && course) where.courseId = course;
-      if (typeof type === "string" && type) {
-        where.resourceType = type as ResourceType;
+      // Public views ALWAYS exclude taken_down. Only authenticated admins may explicitly query taken_down.
+      if (
+        typeof verificationStatus === "string" &&
+        verificationStatus === "taken_down" &&
+        requester?.role === "admin"
+      ) {
+        where.verificationStatus = "taken_down";
+      } else if (
+        typeof verificationStatus === "string" &&
+        (verificationStatus === "unverified" ||
+          verificationStatus === "verified")
+      ) {
+        where.verificationStatus = verificationStatus;
+      } else {
+        where.verificationStatus = { not: "taken_down" };
       }
+
+      if (typeof department === "string" && department.trim()) {
+        const deptValue = department.trim();
+        const deptOr: Prisma.CourseDepartmentWhereInput[] = [
+          { department: { slug: deptValue.toLowerCase() } },
+        ];
+        if (isValidUuid(deptValue)) {
+          deptOr.unshift({ departmentId: deptValue });
+        }
+        where.course = {
+          departments: { some: { OR: deptOr } },
+        };
+      }
+
+      if (typeof course === "string" && course.trim()) {
+        const courseValue = course.trim();
+        if (isValidUuid(courseValue)) {
+          where.courseId = courseValue;
+        } else {
+          where.course = {
+            ...(where.course as Prisma.CourseWhereInput | undefined),
+            code: courseValue.toUpperCase(),
+          };
+        }
+      }
+
+      if (typeof type === "string" && type.trim()) {
+        const typeValue = type.trim();
+        if (!(RESOURCE_TYPES as readonly string[]).includes(typeValue)) {
+          res.status(400).json({
+            success: false,
+            message: `Invalid resource type. Expected one of: ${RESOURCE_TYPES.join(", ")}`,
+          });
+          return;
+        }
+        where.resourceType = typeValue as ResourceType;
+      }
+
+      if (typeof academicYear === "string" && academicYear.trim()) {
+        const normalized = normalizeAcademicYear(academicYear);
+        where.academicYear = normalized ?? academicYear.trim();
+      }
+
+      if (typeof semester === "string" && semester.trim()) {
+        const semesterValue = semester.trim();
+        if (!(SEMESTERS as readonly string[]).includes(semesterValue)) {
+          res.status(400).json({
+            success: false,
+            message: `Invalid semester. Expected one of: ${SEMESTERS.join(", ")}`,
+          });
+          return;
+        }
+        where.semester = semesterValue as Semester;
+      }
+
+      if (typeof examType === "string" && examType.trim()) {
+        const examTypeValue = examType.trim();
+        if (!(EXAM_TYPES as readonly string[]).includes(examTypeValue)) {
+          res.status(400).json({
+            success: false,
+            message: `Invalid examType. Expected one of: ${EXAM_TYPES.join(", ")}`,
+          });
+          return;
+        }
+        where.examType = examTypeValue as ExamType;
+      }
+
+      if (typeof teacherName === "string" && teacherName.trim()) {
+        where.teacherName = {
+          contains: teacherName.trim(),
+          mode: "insensitive",
+        };
+      }
+
       if (typeof tag === "string" && tag.trim()) {
         where.tags = { some: { tag: { name: tag.trim().toLowerCase() } } };
       }
+
       if (typeof search === "string" && search.trim()) {
         const term = search.trim();
         where.OR = [
           { title: { contains: term, mode: "insensitive" } },
           { description: { contains: term, mode: "insensitive" } },
+          { teacherName: { contains: term, mode: "insensitive" } },
+          { course: { code: { contains: term, mode: "insensitive" } } },
+          { course: { title: { contains: term, mode: "insensitive" } } },
         ];
       }
 
@@ -222,7 +574,6 @@ export function createResourceRouter({
         ? sortMap[sortKey]
         : sortMap.newest;
 
-      const prisma = getPrisma();
       const [resources, total] = await Promise.all([
         prisma.resource.findMany({
           where,
@@ -255,12 +606,88 @@ export function createResourceRouter({
     }
   });
 
+  // ---------- DOWNLOAD ----------
+  router.get("/:id/download", async (req, res, next) => {
+    try {
+      const id = getParamId(req.params.id);
+      if (!isValidUuid(id)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
+
+      const resource = await prisma.resource.findUnique({
+        where: { id },
+        select: {
+          id: true,
+          title: true,
+          fileUrl: true,
+          originalFilename: true,
+          verificationStatus: true,
+          courseId: true,
+          course: {
+            select: {
+              departments: {
+                select: { departmentId: true },
+              },
+            },
+          },
+        },
+      });
+
+      if (!resource) {
+        res.status(404).json({ success: false, message: "Resource not found" });
+        return;
+      }
+
+      if (resource.verificationStatus === "taken_down") {
+        const requester = tryGetOptionalUser(req, getSecret);
+        if (
+          !requester ||
+          !(await canModerateResource(prisma, requester, resource))
+        ) {
+          res.status(404).json({ success: false, message: "Resource not found" });
+          return;
+        }
+      }
+
+      const downloadUrl = buildSafeDownloadUrl(resource.fileUrl);
+      if (!downloadUrl) {
+        res.status(400).json({
+          success: false,
+          message: "Resource download URL is invalid",
+        });
+        return;
+      }
+
+      res.setHeader("X-Content-Type-Options", "nosniff");
+
+      if (req.query.format === "json") {
+        res.json({
+          success: true,
+          data: {
+            url: downloadUrl,
+            filename: resource.originalFilename ?? `${resource.title}.pdf`,
+          },
+        });
+        return;
+      }
+
+      res.redirect(302, downloadUrl);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // ---------- GET ONE ----------
   router.get("/:id", async (req, res, next) => {
     try {
       const id = getParamId(req.params.id);
+      if (!isValidUuid(id)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
 
-      const resource = await getPrisma().resource.findUnique({
+      const resource = await prisma.resource.findUnique({
         where: { id },
         include: RESOURCE_INCLUDE,
         omit: HIDDEN,
@@ -271,10 +698,233 @@ export function createResourceRouter({
         return;
       }
 
+      if (resource.verificationStatus === "taken_down") {
+        const requester = tryGetOptionalUser(req, getSecret);
+        if (
+          !requester ||
+          !(await canModerateResource(prisma, requester, resource))
+        ) {
+          res.status(404).json({ success: false, message: "Resource not found" });
+          return;
+        }
+      }
+
       res.json({
         success: true,
         message: "Resource found",
         data: formatResource(resource),
+      });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ---------- UPDATE METADATA ----------
+  router.patch("/:id", authMiddleware, async (req, res, next) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ success: false, message: "Not authenticated" });
+        return;
+      }
+
+      const id = getParamId(req.params.id);
+      if (!isValidUuid(id)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
+
+      const existing = await prisma.resource.findUnique({
+        where: { id },
+        include: {
+          course: {
+            select: {
+              departments: {
+                select: { departmentId: true },
+              },
+            },
+          },
+        },
+      });
+
+      if (!existing) {
+        res.status(404).json({ success: false, message: "Resource not found" });
+        return;
+      }
+
+      const isOwner = existing.uploaderId === req.user.id;
+      const canMod = isOwner
+        ? true
+        : await canModerateResource(prisma, req.user, existing);
+
+      if (!canMod) {
+        res.status(403).json({
+          success: false,
+          message: "You are not allowed to edit this resource",
+        });
+        return;
+      }
+
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      const data: Prisma.ResourceUpdateInput = {};
+
+      if (Object.hasOwn(body, "title")) {
+        if (typeof body.title !== "string" || !body.title.trim()) {
+          res.status(400).json({
+            success: false,
+            message: "title must be a non-empty string",
+          });
+          return;
+        }
+        data.title = body.title.trim();
+      }
+
+      if (Object.hasOwn(body, "description")) {
+        if (body.description !== null && typeof body.description !== "string") {
+          res.status(400).json({
+            success: false,
+            message: "description must be a string or null",
+          });
+          return;
+        }
+        data.description =
+          typeof body.description === "string" && body.description.trim()
+            ? body.description.trim()
+            : null;
+      }
+
+      if (Object.hasOwn(body, "resourceType")) {
+        if (
+          typeof body.resourceType !== "string" ||
+          !(RESOURCE_TYPES as readonly string[]).includes(body.resourceType)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `resourceType must be one of: ${RESOURCE_TYPES.join(", ")}`,
+          });
+          return;
+        }
+        data.resourceType = body.resourceType as ResourceType;
+      }
+
+      if (Object.hasOwn(body, "academicYear")) {
+        if (body.academicYear === null || body.academicYear === "") {
+          data.academicYear = null;
+        } else if (typeof body.academicYear !== "string") {
+          res.status(400).json({
+            success: false,
+            message: "academicYear must be a string or null",
+          });
+          return;
+        } else {
+          const normalized = normalizeAcademicYear(body.academicYear);
+          if (!normalized) {
+            res.status(400).json({
+              success: false,
+              message:
+                "academicYear must be a valid year or range (e.g., 2024 or 2024/25)",
+            });
+            return;
+          }
+          data.academicYear = normalized;
+        }
+      }
+
+      if (Object.hasOwn(body, "semester")) {
+        if (body.semester === null || body.semester === "") {
+          data.semester = null;
+        } else if (
+          typeof body.semester !== "string" ||
+          !(SEMESTERS as readonly string[]).includes(body.semester)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `semester must be one of: ${SEMESTERS.join(", ")}`,
+          });
+          return;
+        } else {
+          data.semester = body.semester as Semester;
+        }
+      }
+
+      if (Object.hasOwn(body, "examType")) {
+        if (body.examType === null || body.examType === "") {
+          data.examType = null;
+        } else if (
+          typeof body.examType !== "string" ||
+          !(EXAM_TYPES as readonly string[]).includes(body.examType)
+        ) {
+          res.status(400).json({
+            success: false,
+            message: `examType must be one of: ${EXAM_TYPES.join(", ")}`,
+          });
+          return;
+        } else {
+          data.examType = body.examType as ExamType;
+        }
+      }
+
+      if (Object.hasOwn(body, "teacherName")) {
+        if (body.teacherName === null || body.teacherName === "") {
+          data.teacherName = null;
+        } else if (typeof body.teacherName !== "string") {
+          res.status(400).json({
+            success: false,
+            message: "teacherName must be a string or null",
+          });
+          return;
+        } else {
+          const trimmedTeacher = body.teacherName.trim();
+          if (trimmedTeacher.length > MAX_TEACHER_NAME_LENGTH) {
+            res.status(400).json({
+              success: false,
+              message: `teacherName must be ${MAX_TEACHER_NAME_LENGTH} characters or fewer`,
+            });
+            return;
+          }
+          data.teacherName = trimmedTeacher || null;
+        }
+      }
+
+      if (Object.hasOwn(body, "tags")) {
+        const tagNames = parseInputTags(body.tags);
+        if (tagNames.length > MAX_TAGS) {
+          res.status(400).json({
+            success: false,
+            message: `A resource can have at most ${MAX_TAGS} tags`,
+          });
+          return;
+        }
+        if (tagNames.some((name) => name.length > MAX_TAG_LENGTH)) {
+          res.status(400).json({
+            success: false,
+            message: `Each tag must be ${MAX_TAG_LENGTH} characters or fewer`,
+          });
+          return;
+        }
+        data.tags = {
+          deleteMany: {},
+          create: tagNames.map((name) => ({
+            tag: {
+              connectOrCreate: {
+                where: { name },
+                create: { name },
+              },
+            },
+          })),
+        };
+      }
+
+      const updated = await prisma.resource.update({
+        where: { id },
+        data,
+        omit: HIDDEN,
+        include: RESOURCE_INCLUDE,
+      });
+
+      res.json({
+        success: true,
+        message: "Resource updated successfully!",
+        data: formatResource(updated),
       });
     } catch (error) {
       next(error);
@@ -290,9 +940,12 @@ export function createResourceRouter({
       }
 
       const id = getParamId(req.params.id);
-      const { id: userId, role } = req.user;
-      const prisma = getPrisma();
+      if (!isValidUuid(id)) {
+        res.status(400).json({ success: false, message: "Invalid resource id" });
+        return;
+      }
 
+      const { id: userId, role } = req.user;
       const resource = await prisma.resource.findUnique({ where: { id } });
 
       if (!resource) {

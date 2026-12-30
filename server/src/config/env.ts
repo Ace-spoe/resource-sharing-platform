@@ -23,6 +23,11 @@ export interface EnvConfig {
   cloudinaryCloudName: string | undefined;
   cloudinaryApiKey: string | undefined;
   cloudinaryApiSecret: string | undefined;
+  gmailClientId: string | undefined;
+  gmailClientSecret: string | undefined;
+  gmailRefreshToken: string | undefined;
+  gmailSenderEmail: string | undefined;
+  gmailSenderName: string | undefined;
   resendApiKey: string | undefined;
   resendSenderEmail: string | undefined;
   resendSenderName: string | undefined;
@@ -80,6 +85,11 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     cloudinaryCloudName,
     cloudinaryApiKey,
     cloudinaryApiSecret,
+    gmailClientId: source.GMAIL_CLIENT_ID,
+    gmailClientSecret: source.GMAIL_CLIENT_SECRET,
+    gmailRefreshToken: source.GMAIL_REFRESH_TOKEN,
+    gmailSenderEmail: source.GMAIL_SENDER_EMAIL,
+    gmailSenderName: source.GMAIL_SENDER_NAME,
     resendApiKey: source.RESEND_API_KEY,
     resendSenderEmail: source.RESEND_SENDER_EMAIL,
     resendSenderName: source.RESEND_SENDER_NAME,

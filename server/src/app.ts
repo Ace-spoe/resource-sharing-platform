@@ -3,6 +3,7 @@ import express, { type Express } from "express";
 import {
   createBrevoEmailAdapter,
   createConsoleEmailAdapter,
+  createGmailApiEmailAdapter,
   createResendEmailAdapter,
   type EmailAdapter,
 } from "./adapters/email";
@@ -72,6 +73,20 @@ function createLazyStorageAdapter(): StorageAdapter {
 }
 
 function createDefaultEmailAdapter(): EmailAdapter {
+  if (
+    env.gmailClientId &&
+    env.gmailClientSecret &&
+    env.gmailRefreshToken &&
+    env.gmailSenderEmail
+  ) {
+    return createGmailApiEmailAdapter({
+      clientId: env.gmailClientId,
+      clientSecret: env.gmailClientSecret,
+      refreshToken: env.gmailRefreshToken,
+      senderEmail: env.gmailSenderEmail,
+      senderName: env.gmailSenderName || "CampArc",
+    });
+  }
   if (env.resendApiKey && env.resendSenderEmail) {
     return createResendEmailAdapter({
       apiKey: env.resendApiKey,
@@ -88,7 +103,7 @@ function createDefaultEmailAdapter(): EmailAdapter {
   }
   if (env.nodeEnv === "production") {
     throw new Error(
-      "RESEND_API_KEY and RESEND_SENDER_EMAIL (or BREVO_API_KEY and BREVO_SENDER_EMAIL) are required in production to send verification emails."
+      "Configure GMAIL_CLIENT_ID/GMAIL_CLIENT_SECRET/GMAIL_REFRESH_TOKEN/GMAIL_SENDER_EMAIL (or RESEND_* or BREVO_*) in production to send verification emails."
     );
   }
   return createConsoleEmailAdapter();

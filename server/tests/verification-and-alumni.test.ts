@@ -9,6 +9,7 @@ import jwt from "jsonwebtoken";
 import {
   buildVerificationEmail,
   createBrevoEmailAdapter,
+  createGmailApiEmailAdapter,
   createResendEmailAdapter,
   type EmailMessage,
 } from "../src/adapters/email";
@@ -612,6 +613,90 @@ describe("Resend HTTP email adapter", () => {
         assert.ok(err instanceof Error);
         assert.match(err.message, /403/);
         assert.equal(err.message.includes(secretKey), false);
+        return true;
+      }
+    );
+  });
+});
+
+describe("Gmail API HTTPS email adapter", () => {
+  it("exchanges refresh token once, caches access token, and sends base64url MIME email", async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    let tokenFetches = 0;
+
+    const adapter = createGmailApiEmailAdapter({
+      clientId: "cid.apps.googleusercontent.com",
+      clientSecret: "secret-client-val",
+      refreshToken: "refresh-token-val",
+      senderEmail: "camparc.app@gmail.com",
+      senderName: "CampArc",
+      fetchFn: async (url, init) => {
+        const urlStr = String(url);
+        calls.push({ url: urlStr, init });
+        if (urlStr === "https://oauth2.googleapis.com/token") {
+          tokenFetches += 1;
+          return new Response(
+            JSON.stringify({ access_token: "ya29.test-token", expires_in: 3600 }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          );
+        }
+        return new Response(JSON.stringify({ id: "gmail-msg-1" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    await adapter.sendEmail({
+      to: "student@aau.edu.et",
+      subject: "Verify\r\nBcc: evil@example.com",
+      htmlContent: "<p>654321</p>",
+      textContent: "654321",
+    });
+    await adapter.sendEmail({
+      to: "student2@aau.edu.et",
+      subject: "Second email",
+      htmlContent: "<p>111111</p>",
+    });
+
+    assert.equal(tokenFetches, 1);
+    assert.equal(calls.length, 3);
+    assert.equal(calls[0]?.url, "https://oauth2.googleapis.com/token");
+    assert.equal(
+      calls[1]?.url,
+      "https://gmail.googleapis.com/gmail/v1/users/me/messages/send"
+    );
+    const sendBody = JSON.parse(String(calls[1]?.init?.body)) as { raw: string };
+    const decodedMime = Buffer.from(sendBody.raw, "base64url").toString("utf8");
+    assert.match(decodedMime, /From: CampArc <camparc\.app@gmail\.com>/);
+    assert.match(decodedMime, /To: student@aau\.edu\.et/);
+    assert.equal(decodedMime.includes("\r\nBcc:"), false);
+    assert.match(decodedMime, /multipart\/alternative/);
+  });
+
+  it("redacts clientSecret, refreshToken, and accessToken on failure", async () => {
+    const adapter = createGmailApiEmailAdapter({
+      clientId: "cid",
+      clientSecret: "ultra-secret-cs",
+      refreshToken: "ultra-secret-rt",
+      senderEmail: "camparc.app@gmail.com",
+      senderName: "CampArc",
+      fetchFn: async () =>
+        new Response("bad token ultra-secret-cs ultra-secret-rt", { status: 400 }),
+    });
+
+    await assert.rejects(
+      () =>
+        adapter.sendEmail({
+          to: "student@aau.edu.et",
+          subject: "Verify",
+          htmlContent: "<p>1</p>",
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /400/);
+        assert.equal(err.message.includes("ultra-secret-cs"), false);
+        assert.equal(err.message.includes("ultra-secret-rt"), false);
         return true;
       }
     );

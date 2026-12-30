@@ -3,6 +3,7 @@ import express, { type Express } from "express";
 import {
   createBrevoEmailAdapter,
   createConsoleEmailAdapter,
+  createResendEmailAdapter,
   type EmailAdapter,
 } from "./adapters/email";
 import {
@@ -71,6 +72,13 @@ function createLazyStorageAdapter(): StorageAdapter {
 }
 
 function createDefaultEmailAdapter(): EmailAdapter {
+  if (env.resendApiKey && env.resendSenderEmail) {
+    return createResendEmailAdapter({
+      apiKey: env.resendApiKey,
+      senderEmail: env.resendSenderEmail,
+      senderName: env.resendSenderName || "CampArc",
+    });
+  }
   if (env.brevoApiKey && env.brevoSenderEmail) {
     return createBrevoEmailAdapter({
       apiKey: env.brevoApiKey,
@@ -80,7 +88,7 @@ function createDefaultEmailAdapter(): EmailAdapter {
   }
   if (env.nodeEnv === "production") {
     throw new Error(
-      "BREVO_API_KEY and BREVO_SENDER_EMAIL are required in production to send verification emails."
+      "RESEND_API_KEY and RESEND_SENDER_EMAIL (or BREVO_API_KEY and BREVO_SENDER_EMAIL) are required in production to send verification emails."
     );
   }
   return createConsoleEmailAdapter();

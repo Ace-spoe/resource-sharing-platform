@@ -9,6 +9,7 @@ import jwt from "jsonwebtoken";
 import {
   buildVerificationEmail,
   createBrevoEmailAdapter,
+  createResendEmailAdapter,
   type EmailMessage,
 } from "../src/adapters/email";
 import type { PrismaClient } from "../src/db/prisma";
@@ -545,6 +546,75 @@ describe("Brevo HTTP v3 email adapter", () => {
     assert.match(email.htmlContent, /042199/);
     assert.match(email.textContent, /042199/);
     assert.match(email.textContent, new RegExp(String(CODE_EXPIRY_MINUTES)));
+  });
+});
+
+describe("Resend HTTP email adapter", () => {
+  it("posts exact headers and JSON payload to Resend API", async () => {
+    let capturedUrl = "";
+    let capturedInit: RequestInit | undefined;
+
+    const adapter = createResendEmailAdapter({
+      apiKey: "re_test_secret_key",
+      senderEmail: "no-reply@camparc.me",
+      senderName: "CampArc",
+      fetchFn: async (url, init) => {
+        capturedUrl = String(url);
+        capturedInit = init;
+        return new Response(JSON.stringify({ id: "email-123" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      },
+    });
+
+    await adapter.sendEmail({
+      to: "student@aau.edu.et",
+      subject: "Verify",
+      htmlContent: "<p>123456</p>",
+      textContent: "123456",
+    });
+
+    assert.equal(capturedUrl, "https://api.resend.com/emails");
+    assert.equal(capturedInit?.method, "POST");
+    assert.deepEqual(capturedInit?.headers, {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: "Bearer re_test_secret_key",
+    });
+    assert.deepEqual(JSON.parse(String(capturedInit?.body)), {
+      from: "CampArc <no-reply@camparc.me>",
+      to: ["student@aau.edu.et"],
+      subject: "Verify",
+      html: "<p>123456</p>",
+      text: "123456",
+    });
+  });
+
+  it("throws a descriptive error on non-2xx without leaking apiKey", async () => {
+    const secretKey = "re_never_leak_this_value";
+    const adapter = createResendEmailAdapter({
+      apiKey: secretKey,
+      senderEmail: "no-reply@camparc.me",
+      senderName: "CampArc",
+      fetchFn: async () =>
+        new Response(`unauthorized for key ${secretKey}`, { status: 403 }),
+    });
+
+    await assert.rejects(
+      () =>
+        adapter.sendEmail({
+          to: "student@aau.edu.et",
+          subject: "Verify",
+          htmlContent: "<p>123456</p>",
+        }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /403/);
+        assert.equal(err.message.includes(secretKey), false);
+        return true;
+      }
+    );
   });
 });
 

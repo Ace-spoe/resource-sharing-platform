@@ -16,7 +16,15 @@ export interface BrevoEmailConfig {
   fetchFn?: typeof fetch;
 }
 
+export interface ResendEmailConfig {
+  apiKey: string;
+  senderEmail: string;
+  senderName: string;
+  fetchFn?: typeof fetch;
+}
+
 const BREVO_SEND_URL = "https://api.brevo.com/v3/smtp/email";
+const RESEND_SEND_URL = "https://api.resend.com/emails";
 
 function escapeHtml(value: string): string {
   return value
@@ -103,6 +111,70 @@ export function createBrevoEmailAdapter(config: BrevoEmailConfig): EmailAdapter 
         }
         throw new Error(
           `Brevo email request failed with status ${response.status}${
+            detail ? `: ${detail}` : ""
+          }`
+        );
+      }
+    },
+  };
+}
+
+export function createResendEmailAdapter(config: ResendEmailConfig): EmailAdapter {
+  if (!config.apiKey || !config.apiKey.trim()) {
+    throw new Error("Resend email adapter requires a non-empty apiKey.");
+  }
+  if (!config.senderEmail || !config.senderEmail.trim()) {
+    throw new Error("Resend email adapter requires a non-empty senderEmail.");
+  }
+  if (!config.senderName || !config.senderName.trim()) {
+    throw new Error("Resend email adapter requires a non-empty senderName.");
+  }
+
+  const fetchImpl = config.fetchFn ?? fetch;
+  const apiKey = config.apiKey.trim();
+  const senderEmail = config.senderEmail.trim();
+  const senderName = config.senderName.trim();
+  const from = `${senderName} <${senderEmail}>`;
+
+  return {
+    async sendEmail(message: EmailMessage): Promise<void> {
+      const payload: {
+        from: string;
+        to: string[];
+        subject: string;
+        html: string;
+        text?: string;
+      } = {
+        from,
+        to: [message.to],
+        subject: message.subject,
+        html: message.htmlContent,
+      };
+
+      if (message.textContent !== undefined) {
+        payload.text = message.textContent;
+      }
+
+      const response = await fetchImpl(RESEND_SEND_URL, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const raw = await response.text();
+          detail = sanitizeErrorDetail(raw, apiKey);
+        } catch {
+          detail = "";
+        }
+        throw new Error(
+          `Resend email request failed with status ${response.status}${
             detail ? `: ${detail}` : ""
           }`
         );

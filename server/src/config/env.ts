@@ -23,6 +23,9 @@ export interface EnvConfig {
   cloudinaryCloudName: string | undefined;
   cloudinaryApiKey: string | undefined;
   cloudinaryApiSecret: string | undefined;
+  resendApiKey: string | undefined;
+  resendSenderEmail: string | undefined;
+  resendSenderName: string | undefined;
   brevoApiKey: string | undefined;
   brevoSenderEmail: string | undefined;
   brevoSenderName: string | undefined;
@@ -77,6 +80,9 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     cloudinaryCloudName,
     cloudinaryApiKey,
     cloudinaryApiSecret,
+    resendApiKey: source.RESEND_API_KEY,
+    resendSenderEmail: source.RESEND_SENDER_EMAIL,
+    resendSenderName: source.RESEND_SENDER_NAME,
     brevoApiKey: source.BREVO_API_KEY,
     brevoSenderEmail: source.BREVO_SENDER_EMAIL,
     brevoSenderName: source.BREVO_SENDER_NAME,

@@ -1,5 +1,6 @@
 import { useState, type ChangeEvent, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { Banner, Button, PasswordField, TextField } from "../components/ui";
 import { useAuth } from "../context/AuthContext";
 
 const LoginPage = () => {
@@ -12,7 +13,7 @@ const LoginPage = () => {
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     setError(null);
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    setFormData((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
@@ -20,61 +21,93 @@ const LoginPage = () => {
     setSubmitting(true);
     setError(null);
     try {
-      await login(formData.email, formData.password);
-      navigate("/courses");
+      const signedInUser = await login(formData.email.trim(), formData.password);
+      if (!signedInUser.emailVerifiedAt && !signedInUser.isAlumnus) {
+        navigate("/verify-email");
+      } else {
+        navigate("/courses");
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      setError(err instanceof Error ? err.message : "Could not log in.");
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="mx-auto mt-10 w-full max-w-sm rounded-xl bg-white p-8 shadow">
-      <h1 className="mb-6 text-2xl font-semibold text-slate-800">Log in</h1>
+    <div className="mx-auto w-full max-w-md py-4 sm:py-8">
+      <div className="rounded-xl border border-border bg-surface p-6 sm:p-8">
+        <div className="mb-6 space-y-1.5">
+          <h1 className="font-serif text-2xl font-medium tracking-tight text-ink sm:text-3xl">
+            Log in to CampArc
+          </h1>
+          <p className="text-sm leading-relaxed text-ink-secondary">
+            Sign in with your university email or approved Alumnus account.
+          </p>
+        </div>
 
-      <form onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <input
-          name="email"
-          type="email"
-          value={formData.email}
-          onChange={handleChange}
-          autoComplete="email"
-          required
-          placeholder="Email"
-          className="rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
-        />
-        <input
-          name="password"
-          type="password"
-          value={formData.password}
-          onChange={handleChange}
-          autoComplete="current-password"
-          required
-          placeholder="Password"
-          className="rounded-lg border border-slate-300 px-3 py-2 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-200"
-        />
+        <form onSubmit={handleSubmit} className="space-y-4">
+          {error ? (
+            <Banner tone="error" role="alert">
+              <p>{error}</p>
+            </Banner>
+          ) : null}
 
-        <button
-          type="submit"
-          disabled={submitting}
-          className="rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {submitting ? "Logging in..." : "Log in"}
-        </button>
+          <TextField
+            label="Email"
+            name="email"
+            type="email"
+            value={formData.email}
+            onChange={handleChange}
+            autoComplete="username"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            enterKeyHint="next"
+            required
+          />
 
-        {error && <p className="text-sm text-red-600">{error}</p>}
-      </form>
+          <PasswordField
+            label="Password"
+            name="password"
+            value={formData.password}
+            onChange={handleChange}
+            autoComplete="current-password"
+            enterKeyHint="done"
+            required
+          />
 
-      <p className="mt-4 text-sm text-slate-600">
-        No account?{" "}
-        <Link
-          to="/signup"
-          className="font-medium text-indigo-600 hover:underline"
-        >
-          Sign up
-        </Link>
-      </p>
+          <Button
+            type="submit"
+            fullWidth
+            disabled={submitting}
+            className="mt-2"
+          >
+            {submitting ? "Logging in..." : "Log in"}
+          </Button>
+        </form>
+
+        <div className="mt-6 space-y-2 border-t border-border pt-5 text-sm text-ink-secondary">
+          <p>
+            New student?{" "}
+            <Link
+              to="/signup"
+              className="font-medium text-accent hover:text-accent-hover hover:underline"
+            >
+              Create an account
+            </Link>
+          </p>
+          <p>
+            Graduated without a university email?{" "}
+            <Link
+              to="/alumni"
+              className="font-medium text-accent hover:text-accent-hover hover:underline"
+            >
+              Submit an Alumni Request
+            </Link>
+          </p>
+        </div>
+      </div>
     </div>
   );
 };

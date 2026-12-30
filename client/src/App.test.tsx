@@ -8,7 +8,7 @@ describe("App smoke test", () => {
     localStorage.clear();
   });
 
-  it("renders header and courses returned by the API", async () => {
+  it("renders CampArc header and courses returned by the API", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response(
         JSON.stringify({
@@ -19,6 +19,7 @@ describe("App smoke test", () => {
               title: "Introduction to Programming",
               code: "CSC101",
               department: "Computer Science",
+              resourceCount: 12,
             },
           ],
         }),
@@ -28,9 +29,11 @@ describe("App smoke test", () => {
 
     render(<App />);
 
-    expect(screen.getByText("Study Resources")).toBeInTheDocument();
+    expect(screen.getAllByText("CampArc").length).toBeGreaterThanOrEqual(1);
     expect(
-      await screen.findByText(/Introduction to Programming : CSC101/)
+      await screen.findByText("Introduction to Programming")
     ).toBeInTheDocument();
+    expect(screen.getByText("CSC101")).toBeInTheDocument();
+    expect(screen.getByText("Computer Science")).toBeInTheDocument();
   });
 });

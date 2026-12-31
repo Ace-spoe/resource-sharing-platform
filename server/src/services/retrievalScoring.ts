@@ -492,6 +492,8 @@ export function fuseHybridScores<T extends ScoringCandidate>(
   const vecWeight = rawVecWeight / weightSum;
   const tsvWeight = rawTsvWeight / weightSum;
 
+  const queryTokens = [...new Set(tokenize(query))];
+
   const scored: ScoredResult<T>[] = eligible.map((candidate, index) => {
     const lex = lexicalScores[index];
     const vec = vectorScores[index];
@@ -501,10 +503,26 @@ export function fuseHybridScores<T extends ScoringCandidate>(
       return { ...candidate, score: 0, lexicalScore: 0 };
     }
 
+    // Apply query-term coverage damping to tsvScore as well so a single stray
+    // matching word in Postgres ts_rank_cd cannot push unrelated queries over
+    // the refusal threshold.
+    let tsvCoverageFactor = 1;
+    if (tsv > 0 && queryTokens.length > 0) {
+      const docTokenSet = new Set(
+        tokenize(`${candidate.title ?? ""} ${candidate.text}`)
+      );
+      let matchedTerms = 0;
+      for (const token of queryTokens) {
+        if (docTokenSet.has(token)) matchedTerms += 1;
+      }
+      const coverage = matchedTerms / queryTokens.length;
+      tsvCoverageFactor = 0.25 + 0.75 * coverage;
+    }
+
     // Soft absolute saturation keeps out-of-scope weak matches low even without other strong hits.
     const lexAbs = lex > 0 ? lex / (lex + 2.0) : 0;
     const vecAbs = vec > 0 ? clamp01(vec) : 0;
-    const tsvAbs = tsv > 0 ? tsv / (tsv + 0.5) : 0;
+    const tsvAbs = tsv > 0 ? (tsv / (tsv + 0.5)) * tsvCoverageFactor : 0;
 
     const lexBlend =
       lex > 0

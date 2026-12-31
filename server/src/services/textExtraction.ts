@@ -207,8 +207,64 @@ export async function extractPagesFromFile(
             needsReview: true,
           };
         }
+      } else if (
+        lowTextPages.length > 1 &&
+        typeof ai.extractPagesFromPdf === "function"
+      ) {
+        // One structured per-page Gemini OCR call for all low-text pages (still 1 HTTP call, RAM-safe).
+        const requestedPageNos = lowTextPages.map((p) => p.pageNo);
+        if (buffer.byteLength > MAX_OCR_PDF_BYTES) {
+          for (const lowPage of lowTextPages) {
+            pages[lowPage.pageNo - 1] = buildOcrPage(
+              lowPage.pageNo,
+              lowPage.cleaned,
+              0,
+              threshold
+            );
+          }
+        } else {
+          try {
+            const batchResults = await ai.extractPagesFromPdf({
+              buffer,
+              mimeType: "application/pdf",
+              pageNumbers: requestedPageNos,
+            });
+            const byPage = new Map(
+              batchResults.map((entry) => [entry.pageNo, entry])
+            );
+            for (const lowPage of lowTextPages) {
+              const matched = byPage.get(lowPage.pageNo);
+              if (matched) {
+                const text =
+                  normalizeExtractedText(matched.text) || lowPage.cleaned;
+                pages[lowPage.pageNo - 1] = buildOcrPage(
+                  lowPage.pageNo,
+                  text,
+                  matched.confidence,
+                  threshold
+                );
+              } else {
+                pages[lowPage.pageNo - 1] = buildOcrPage(
+                  lowPage.pageNo,
+                  lowPage.cleaned,
+                  0,
+                  threshold
+                );
+              }
+            }
+          } catch {
+            for (const lowPage of lowTextPages) {
+              pages[lowPage.pageNo - 1] = buildOcrPage(
+                lowPage.pageNo,
+                lowPage.cleaned,
+                0,
+                threshold
+              );
+            }
+          }
+        }
       } else {
-        // Send the full PDF buffer to OCR at most once per PDF rather than once per low-text page.
+        // Fallback for adapters without structured per-page PDF OCR: send the PDF buffer at most once.
         const firstLowPage = lowTextPages[0];
         const ocrResult = await runSinglePageOcrFallback(
           buffer,

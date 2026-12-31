@@ -8,6 +8,7 @@
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "test": "node --import tsx --test tests/*.test.ts",
     "eval:retrieval": "node --import tsx eval/run-retrieval-eval.ts",
+    "eval:retrieval:db": "node --import tsx eval/run-retrieval-eval.ts --db",
     "start": "node dist/src/server.js",
     "dev": "node --watch --import tsx src/server.ts",
     "db:generate": "prisma generate",

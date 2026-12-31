@@ -73,6 +73,7 @@ export interface AiQuotaCheckInput {
   feature: string;
   limit: number;
   now?: Date;
+  windowKey?: string;
 }
 
 export interface AiQuotaCheckResult {
@@ -87,6 +88,19 @@ export function getUtcDayKey(date: Date = new Date()): string {
 }
 
 /**
+ * Computes a deterministic UTC bucket key for fixed-window durable rate limiting
+ * inside the existing ai_usage table (zero extra schema migration).
+ */
+export function getUtcWindowKey(
+  date: Date = new Date(),
+  windowMs = 60_000
+): string {
+  const safeWindowMs = Math.max(1_000, Math.floor(windowMs));
+  const bucketStart = Math.floor(date.getTime() / safeWindowMs) * safeWindowMs;
+  return new Date(bucketStart).toISOString().slice(0, 19);
+}
+
+/**
  * Atomically checks and increments a user's daily AI quota for a feature.
  * Uses a conditional UPDATE (count < limit) so concurrent requests never exceed limit.
  */
@@ -94,12 +108,12 @@ export async function checkAndConsumeAiQuota(
   prisma: AiQuotaClient,
   input: AiQuotaCheckInput
 ): Promise<AiQuotaCheckResult> {
-  const { userId, feature, limit, now = new Date() } = input;
+  const { userId, feature, limit, now = new Date(), windowKey } = input;
   if (limit <= 0) {
     return { allowed: false, used: 0, limit, remaining: 0 };
   }
 
-  const day = getUtcDayKey(now);
+  const day = windowKey ?? getUtcDayKey(now);
   const key = { userId_day_feature: { userId, day, feature } };
 
   await prisma.aiUsage.upsert({

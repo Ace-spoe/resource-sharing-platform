@@ -725,6 +725,55 @@ describe("textExtraction", () => {
     }
   });
 
+  it("maps structured per-page OCR output accurately in 1 call when extractPagesFromPdf is supported", async () => {
+    let batchCalls = 0;
+    let singleCalls = 0;
+    const ai: AiAdapter = {
+      ...createFakeAi({
+        ocr: async () => {
+          singleCalls += 1;
+          return { text: "unused", confidence: 0 };
+        },
+      }),
+      extractPagesFromPdf: async ({ pageNumbers }) => {
+        batchCalls += 1;
+        assert.deepEqual(pageNumbers, [2, 4]);
+        return [
+          { pageNo: 2, text: "Question 1: Explain deadlocks.", confidence: 0.94 },
+          { pageNo: 4, text: "Blurry scan text", confidence: 0.52 },
+        ];
+      },
+    };
+
+    const pages = await extractPagesFromFile({
+      buffer: Buffer.from("%PDF-mixed-scan"),
+      mimeType: "application/pdf",
+      originalFilename: "os-exam.pdf",
+      ai,
+      ocrConfidenceThreshold: 0.7,
+      pdfTextExtractor: async () => [
+        "Operating Systems Final Exam 2024/25 with native text layer exceeding minimum chars.",
+        "",
+        "Native text for page three covering virtual memory and page replacement algorithms.",
+        "",
+      ],
+    });
+
+    assert.equal(batchCalls, 1);
+    assert.equal(singleCalls, 0);
+    assert.equal(pages[0].extractionMethod, "text");
+    assert.equal(pages[0].needsReview, false);
+    assert.equal(pages[1].text, "Question 1: Explain deadlocks.");
+    assert.equal(pages[1].extractionMethod, "ocr");
+    assert.equal(pages[1].ocrConfidence, 0.94);
+    assert.equal(pages[1].needsReview, false);
+    assert.equal(pages[2].extractionMethod, "text");
+    assert.equal(pages[3].text, "Blurry scan text");
+    assert.equal(pages[3].extractionMethod, "ocr");
+    assert.equal(pages[3].ocrConfidence, 0.52);
+    assert.equal(pages[3].needsReview, true);
+  });
+
   it("keeps needsReview false for a single low-text PDF page when OCR confidence meets threshold", async () => {
     const ocrCalls: number[] = [];
     const ai = createFakeAi({
@@ -1426,8 +1475,15 @@ describe("POST /api/resources/suggest", () => {
         assert.equal(thirdBody.data.fallbackReason, "ai_error");
         assert.equal(thirdBody.data.remainingQuota, 4);
 
-        // Verify stored aiUsage count reflects only the 1 successful call.
-        assert.equal(Array.from(db2.aiUsage.values())[0]?.count, 1);
+        // Verify daily aiUsage count reflects only the 1 successful call
+        // while the durable burst bucket tracked all 3 requests.
+        const usageRows = Array.from(db2.aiUsage.values());
+        const dailyUsage = usageRows.find((row) => row.feature === "suggest");
+        const burstUsage = usageRows.find(
+          (row) => row.feature === "suggest_burst"
+        );
+        assert.equal(dailyUsage?.count, 1);
+        assert.equal(burstUsage?.count, 3);
 
         const limited = await fetch(`${baseUrl}/api/resources/suggest`, {
           method: "POST",

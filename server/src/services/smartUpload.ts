@@ -13,7 +13,11 @@ import {
   type ResourceType,
   type Semester,
 } from "../utils/validation";
-import { checkAndConsumeAiQuota, refundAiQuota } from "./aiQuota";
+import {
+  checkAndConsumeAiQuota,
+  getUtcWindowKey,
+  refundAiQuota,
+} from "./aiQuota";
 import {
   defaultUnpdfExtractor,
   MAX_OCR_PDF_BYTES,
@@ -26,7 +30,7 @@ const MAX_SUGGEST_TAGS = 5;
 const MAX_TAG_LENGTH = 40;
 const DEFAULT_RATE_LIMIT_MAX = 10;
 const DEFAULT_RATE_LIMIT_WINDOW_MS = 60_000;
-const MAX_RATE_LIMIT_ENTRIES = 5_000;
+const SUGGEST_BURST_FEATURE = "suggest_burst";
 
 export interface SmartUploadDeps {
   prisma: PrismaClient;
@@ -268,47 +272,39 @@ export async function suggestResourceMetadataService(
   }
 }
 
-function createPerUserRateLimiter(
+function createDurablePerUserRateLimiter(
+  prisma: PrismaClient,
   maxRequests: number,
   windowMs: number
 ): RequestHandler {
-  const buckets = new Map<string, number[]>();
-
-  return (req, res, next) => {
+  return async (req, res, next) => {
     const userId = req.user?.id;
     if (!userId) {
       res.status(401).json({ success: false, message: "Not authenticated" });
       return;
     }
 
-    const now = Date.now();
-    const cutoff = now - windowMs;
-
-    if (buckets.size > MAX_RATE_LIMIT_ENTRIES) {
-      for (const [key, timestamps] of buckets) {
-        const active = timestamps.filter((ts) => ts > cutoff);
-        if (active.length === 0) {
-          buckets.delete(key);
-        } else {
-          buckets.set(key, active);
-        }
-      }
-    }
-
-    const existing = buckets.get(userId) ?? [];
-    const active = existing.filter((ts) => ts > cutoff);
-
-    if (active.length >= maxRequests) {
-      res.status(429).json({
-        success: false,
-        message: "Too many suggestion requests. Please try again shortly.",
+    try {
+      const windowKey = getUtcWindowKey(new Date(), windowMs);
+      const check = await checkAndConsumeAiQuota(prisma, {
+        userId,
+        feature: SUGGEST_BURST_FEATURE,
+        limit: maxRequests,
+        windowKey,
       });
-      return;
-    }
 
-    active.push(now);
-    buckets.set(userId, active);
-    next();
+      if (!check.allowed) {
+        res.status(429).json({
+          success: false,
+          message: "Too many suggestion requests. Please try again shortly.",
+        });
+        return;
+      }
+
+      next();
+    } catch (error) {
+      next(error);
+    }
   };
 }
 
@@ -317,7 +313,8 @@ export function createSmartUploadRouter(deps: SmartUploadRouterDeps): Router {
     () => deps.jwtSecret ?? env.jwtSecret
   );
   const requireVerified = createRequireVerified(deps.prisma);
-  const rateLimiter = createPerUserRateLimiter(
+  const rateLimiter = createDurablePerUserRateLimiter(
+    deps.prisma,
     deps.rateLimitMax ?? DEFAULT_RATE_LIMIT_MAX,
     deps.rateLimitWindowMs ?? DEFAULT_RATE_LIMIT_WINDOW_MS
   );

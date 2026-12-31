@@ -589,6 +589,48 @@ describe("Gemini AiAdapter", () => {
     assert.equal(noChunks.refused, true);
     assert.deepEqual(noChunks.citedIndices, []);
   });
+
+  it("extracts per-page PDF OCR in a single Gemini call and ignores unexpected page numbers", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const adapter = createGeminiAiAdapter({
+      apiKey: "secret-gemini-key-123",
+      fetchImpl: async (url, init) => {
+        calls.push({ url: String(url), init: init ?? {} });
+        return jsonResponse({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    text: JSON.stringify({
+                      pages: [
+                        { pageNo: 2, text: "Page two question text", confidence: 0.92 },
+                        { pageNo: 4, text: "Page four diagram caption", confidence: 0.55 },
+                        { pageNo: 99, text: "Hallucinated page", confidence: 1.0 },
+                      ],
+                    }),
+                  },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    });
+
+    assert.equal(typeof adapter.extractPagesFromPdf, "function");
+    const pages = await adapter.extractPagesFromPdf!({
+      buffer: Buffer.from("%PDF-1.7-fake"),
+      mimeType: "application/pdf",
+      pageNumbers: [2, 4],
+    });
+
+    assert.equal(calls.length, 1);
+    assert.deepEqual(pages, [
+      { pageNo: 2, text: "Page two question text", confidence: 0.92 },
+      { pageNo: 4, text: "Page four diagram caption", confidence: 0.55 },
+    ]);
+  });
 });
 
 describe("Disabled AiAdapter & createAiAdapterFromEnv", () => {

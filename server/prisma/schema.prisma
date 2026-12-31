@@ -8,28 +8,10 @@ datasource db {
   provider = "postgresql"
 }
 
-model User {
-  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  name      String     @db.Text
-  email     String     @unique @db.Text
-  role      String     @default("user") @db.Text
-  password  String     @db.Text
-  createdAt DateTime?  @default(now()) @map("created_at") @db.Timestamptz(6)
-  resources Resource[] @relation("ResourceUploader")
-  ratings   Rating[]
-
-  @@map("users")
-}
-
-model Course {
-  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  title      String     @db.Text
-  code       String     @unique @db.Text
-  department String     @db.Text
-  createdAt  DateTime?  @default(now()) @map("created_at") @db.Timestamptz(6)
-  resources  Resource[]
-
-  @@map("courses")
+enum Role {
+  student
+  moderator
+  admin
 }
 
 enum ResourceType {
@@ -39,23 +21,150 @@ enum ResourceType {
   other
 }
 
-model Resource {
-  id           String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  title        String        @db.Text
-  description  String?       @db.Text
-  courseId     String        @map("course_id") @db.Uuid
-  uploaderId   String?       @map("uploader_id") @db.Uuid
-  publicId     String?       @map("public_id")
-  fileUrl      String        @map("file_url") @db.Text
-  resourceType ResourceType  @map("resource_type")
-  avgRating    Decimal       @default(0.00) @map("avg_rating") @db.Decimal(3, 2)
-  ratingCount  Int           @default(0) @map("rating_count")
-  createdAt    DateTime?     @default(now()) @map("created_at") @db.Timestamptz(6)
-  course       Course        @relation(fields: [courseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  uploader     User?         @relation("ResourceUploader", fields: [uploaderId], references: [id], onDelete: SetNull, onUpdate: NoAction)
-  ratings      Rating[]
-  tags         ResourceTag[]
+enum VerificationStatus {
+  unverified
+  verified
+  taken_down
+}
 
+enum Semester {
+  semester_1
+  semester_2
+  summer
+}
+
+enum ExamType {
+  midterm
+  final
+  quiz
+  assignment
+  other
+}
+
+enum AlumniRequestStatus {
+  pending
+  approved
+  rejected
+}
+
+enum ReportStatus {
+  open
+  resolved
+  dismissed
+}
+
+model User {
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                   String                  @db.Text
+  email                  String                  @unique @db.Text
+  role                   Role                    @default(student)
+  password               String                  @db.Text
+  emailVerifiedAt        DateTime?               @map("email_verified_at") @db.Timestamptz(6)
+  backupEmail            String?                 @map("backup_email") @db.Text
+  isAlumnus              Boolean                 @default(false) @map("is_alumnus")
+  graduationYear         Int?                    @map("graduation_year")
+  createdAt              DateTime?               @default(now()) @map("created_at") @db.Timestamptz(6)
+  resources              Resource[]              @relation("ResourceUploader")
+  verifiedResources      Resource[]              @relation("ResourceVerifier")
+  takenDownResources     Resource[]              @relation("ResourceTakedownActor")
+  ratings                Rating[]
+  moderatorScopes        ModeratorScope[]
+  verificationCodes      EmailVerificationCode[]
+  alumniRequests         AlumniRequest[]         @relation("AlumniApplicant")
+  reviewedAlumniRequests AlumniRequest[]         @relation("AlumniReviewer")
+  reportsSubmitted       Report[]                @relation("ReportSubmitter")
+  reportsResolved        Report[]                @relation("ReportResolver")
+
+  @@map("users")
+}
+
+model Department {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String             @unique @db.Text
+  slug            String             @unique @db.Text
+  description     String?            @db.Text
+  createdAt       DateTime?          @default(now()) @map("created_at") @db.Timestamptz(6)
+  courses         CourseDepartment[]
+  moderatorScopes ModeratorScope[]
+  alumniRequests  AlumniRequest[]
+
+  @@map("departments")
+}
+
+model Course {
+  id              String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title           String             @db.Text
+  code            String             @unique @db.Text
+  department      String?            @db.Text
+  createdAt       DateTime?          @default(now()) @map("created_at") @db.Timestamptz(6)
+  resources       Resource[]
+  departments     CourseDepartment[]
+  moderatorScopes ModeratorScope[]
+
+  @@map("courses")
+}
+
+model CourseDepartment {
+  courseId     String     @map("course_id") @db.Uuid
+  departmentId String     @map("department_id") @db.Uuid
+  course       Course     @relation(fields: [courseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  department   Department @relation(fields: [departmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([courseId, departmentId])
+  @@map("course_departments")
+}
+
+model ModeratorScope {
+  id           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId       String      @map("user_id") @db.Uuid
+  departmentId String?     @map("department_id") @db.Uuid
+  courseId     String?     @map("course_id") @db.Uuid
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  user         User        @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  course       Course?     @relation(fields: [courseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, departmentId])
+  @@unique([userId, courseId])
+  @@map("moderator_scopes")
+}
+
+model Resource {
+  id                 String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  title              String             @db.Text
+  description        String?            @db.Text
+  courseId           String             @map("course_id") @db.Uuid
+  uploaderId         String?            @map("uploader_id") @db.Uuid
+  publicId           String?            @map("public_id")
+  fileUrl            String             @map("file_url") @db.Text
+  resourceType       ResourceType       @map("resource_type")
+  academicYear       String?            @map("academic_year") @db.Text
+  semester           Semester?
+  examType           ExamType?          @map("exam_type")
+  teacherName        String?            @map("teacher_name") @db.Text
+  contentHash        String?            @unique @map("content_hash") @db.Text
+  verificationStatus VerificationStatus @default(unverified) @map("verification_status")
+  verifiedById       String?            @map("verified_by_id") @db.Uuid
+  verifiedAt         DateTime?          @map("verified_at") @db.Timestamptz(6)
+  takedownReason     String?            @map("takedown_reason") @db.Text
+  takenDownById      String?            @map("taken_down_by_id") @db.Uuid
+  takenDownAt        DateTime?          @map("taken_down_at") @db.Timestamptz(6)
+  originalFilename   String?            @map("original_filename") @db.Text
+  mimeType           String?            @map("mime_type") @db.Text
+  fileSize           Int?               @map("file_size")
+  avgRating          Decimal            @default(0.00) @map("avg_rating") @db.Decimal(3, 2)
+  ratingCount        Int                @default(0) @map("rating_count")
+  createdAt          DateTime?          @default(now()) @map("created_at") @db.Timestamptz(6)
+  course             Course             @relation(fields: [courseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  uploader           User?              @relation("ResourceUploader", fields: [uploaderId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  verifiedBy         User?              @relation("ResourceVerifier", fields: [verifiedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  takenDownBy        User?              @relation("ResourceTakedownActor", fields: [takenDownById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  ratings            Rating[]
+  tags               ResourceTag[]
+  reports            Report[]
+
+  @@index([courseId, academicYear, semester])
+  @@index([verificationStatus])
   @@map("resources")
 }
 
@@ -89,4 +198,59 @@ model ResourceTag {
 
   @@id([resourceId, tagId])
   @@map("resource_tags")
+}
+
+model EmailVerificationCode {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  codeHash   String    @map("code_hash") @db.Text
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  attempts   Int       @default(0)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([userId, createdAt])
+  @@map("email_verification_codes")
+}
+
+model AlumniRequest {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId         String?             @map("user_id") @db.Uuid
+  name           String              @db.Text
+  email          String              @db.Text
+  graduationYear Int                 @map("graduation_year")
+  departmentId   String?             @map("department_id") @db.Uuid
+  note           String?             @db.Text
+  status         AlumniRequestStatus @default(pending)
+  reviewedById   String?             @map("reviewed_by_id") @db.Uuid
+  reviewNote     String?             @map("review_note") @db.Text
+  reviewedAt     DateTime?           @map("reviewed_at") @db.Timestamptz(6)
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  user           User?               @relation("AlumniApplicant", fields: [userId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  reviewedBy     User?               @relation("AlumniReviewer", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  department     Department?         @relation(fields: [departmentId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status, createdAt])
+  @@map("alumni_requests")
+}
+
+model Report {
+  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resourceId     String       @map("resource_id") @db.Uuid
+  reporterId     String       @map("reporter_id") @db.Uuid
+  reason         String       @db.Text
+  details        String?      @db.Text
+  status         ReportStatus @default(open)
+  resolvedById   String?      @map("resolved_by_id") @db.Uuid
+  resolutionNote String?      @map("resolution_note") @db.Text
+  resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  resource       Resource     @relation(fields: [resourceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reporter       User         @relation("ReportSubmitter", fields: [reporterId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  resolvedBy     User?        @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([status, createdAt])
+  @@index([resourceId])
+  @@map("reports")
 }

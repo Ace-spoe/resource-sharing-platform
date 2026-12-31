@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  BookOpenCheck,
   CheckCircle2,
   FileCheck2,
   Flag,
@@ -19,6 +20,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
+import { ModerationIntelligenceTab } from "../components/ModerationIntelligenceTab";
 import {
   Banner,
   Button,
@@ -44,7 +46,12 @@ import type {
 } from "../types/api";
 import { formatFileSize } from "../utils/archive";
 
-type ModerationTab = "unverified" | "reports" | "alumni" | "taken_down";
+type ModerationTab =
+  | "unverified"
+  | "reports"
+  | "alumni"
+  | "intelligence"
+  | "taken_down";
 
 interface RawDepartmentJoin {
   department: Department;
@@ -157,6 +164,11 @@ const ModerationPage = () => {
           label: "Alumni requests",
           icon: UserCheck,
         },
+        {
+          id: "intelligence" as const,
+          label: "OCR & topics",
+          icon: BookOpenCheck,
+        },
         ...(isAdmin
           ? [
               {
@@ -171,6 +183,7 @@ const ModerationPage = () => {
   );
 
   const [activeTab, setActiveTab] = useState<ModerationTab>("unverified");
+  const [intelligenceRefreshKey, setIntelligenceRefreshKey] = useState(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [queueScopes, setQueueScopes] = useState<ModeratorScope[]>([]);
@@ -209,7 +222,7 @@ const ModerationPage = () => {
 
   const loadTabData = useCallback(
     async (tab: ModerationTab) => {
-      if (!canAccess) return;
+      if (!canAccess || tab === "intelligence") return;
       setLoadingTab(true);
       setTabError(null);
 
@@ -254,7 +267,7 @@ const ModerationPage = () => {
   );
 
   useEffect(() => {
-    if (authLoading || !canAccess) return;
+    if (authLoading || !canAccess || activeTab === "intelligence") return;
     void loadTabData(activeTab);
   }, [authLoading, canAccess, activeTab, loadTabData]);
 
@@ -567,8 +580,14 @@ const ModerationPage = () => {
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => void loadTabData(activeTab)}
-            disabled={loadingTab}
+            onClick={() => {
+              if (activeTab === "intelligence") {
+                setIntelligenceRefreshKey((n) => n + 1);
+              } else {
+                void loadTabData(activeTab);
+              }
+            }}
+            disabled={activeTab !== "intelligence" && loadingTab}
             className="self-start"
           >
             <RefreshCw
@@ -661,7 +680,7 @@ const ModerationPage = () => {
         })}
       </div>
 
-      {tabError ? (
+      {activeTab !== "intelligence" && tabError ? (
         <Banner
           tone="error"
           role="alert"
@@ -685,7 +704,12 @@ const ModerationPage = () => {
         aria-labelledby={`moderation-tab-${activeTab}`}
         className="rounded-xl border border-border bg-surface"
       >
-        {loadingTab ? (
+        {activeTab === "intelligence" ? (
+          <ModerationIntelligenceTab
+            refreshKey={intelligenceRefreshKey}
+            onNotice={setNotice}
+          />
+        ) : loadingTab ? (
           <div className="space-y-4 p-6">
             <Skeleton className="h-5 w-1/3" />
             <Skeleton className="h-16 w-full" />

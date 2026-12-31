@@ -21,6 +21,13 @@ export interface PdfViewerProps {
   mimeType?: string | null;
   fileSize?: number | null;
   isTakenDown?: boolean;
+  initialPage?: number | null;
+}
+
+function appendPdfPageHash(url: string, page: number): string {
+  const hashIndex = url.indexOf("#");
+  const withoutHash = hashIndex === -1 ? url : url.slice(0, hashIndex);
+  return `${withoutHash}#page=${page}`;
 }
 
 type PreviewKind = "pdf" | "image" | "word" | "powerpoint" | "other";
@@ -112,6 +119,7 @@ export function PdfViewer({
   mimeType,
   fileSize,
   isTakenDown = false,
+  initialPage,
 }: PdfViewerProps) {
   const [showPreview, setShowPreview] = useState(true);
   const [downloading, setDownloading] = useState(false);
@@ -119,7 +127,18 @@ export function PdfViewer({
   const kind = detectPreviewKind(mimeType, fileName, fileUrl);
   const safeFileUrl = isSafeHttpOrRelativeUrl(fileUrl) ? fileUrl : null;
   const downloadUrl = `${getApiBaseUrl()}/api/resources/${encodeURIComponent(resourceId)}/download`;
-  const previewUrl = safeFileUrl ?? downloadUrl;
+  const targetPage =
+    kind === "pdf" &&
+    typeof initialPage === "number" &&
+    Number.isInteger(initialPage) &&
+    initialPage >= 1
+      ? initialPage
+      : null;
+  const basePreviewUrl = safeFileUrl ?? downloadUrl;
+  const previewUrl =
+    targetPage !== null
+      ? appendPdfPageHash(basePreviewUrl, targetPage)
+      : basePreviewUrl;
   const formattedSize = formatFileSize(fileSize);
   const formatLabel = getFormatLabel(kind);
 
@@ -252,6 +271,12 @@ export function PdfViewer({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {targetPage !== null ? (
+            <span className="inline-flex items-center rounded-md border border-accent-border bg-accent-soft px-2 py-0.5 font-mono text-xs font-medium text-accent tabular-nums">
+              Page {targetPage}
+            </span>
+          ) : null}
+
           <button
             type="button"
             onClick={() => setShowPreview((prev) => !prev)}

@@ -1,6 +1,10 @@
 import cors from "cors";
 import express, { type Express } from "express";
 import {
+  createAiAdapterFromEnv,
+  type AiAdapter,
+} from "./adapters/ai";
+import {
   createBrevoEmailAdapter,
   createConsoleEmailAdapter,
   createGmailApiEmailAdapter,
@@ -25,19 +29,28 @@ import { createCourseRouter } from "./routes/course.routes";
 import { createDepartmentRouter } from "./routes/department.routes";
 import { createHealthRouter } from "./routes/health.routes";
 import {
+  createCourseIntelligenceRouter,
+  createModerationIntelligenceRouter,
+} from "./routes/intelligence.routes";
+import {
   createModerationQueueRouter,
   createModerationResourceRouter,
 } from "./routes/moderation.routes";
 import { createRatingRouter } from "./routes/rating.routes";
 import { createReportRouter } from "./routes/report.routes";
 import { createResourceRouter } from "./routes/resource.routes";
+import { createSearchRouter } from "./routes/search.routes";
 import { createTagRouter } from "./routes/tag.routes";
 import { createUserRouter } from "./routes/user.routes";
+import { createSmartUploadRouter } from "./services/smartUpload";
 
 export interface AppDeps {
   prisma?: PrismaClient;
   storage?: StorageAdapter;
   email?: EmailAdapter;
+  ai?: AiAdapter;
+  dailyAiLimit?: number;
+  detectPgvector?: () => Promise<boolean>;
   clientUrl?: string;
   jwtSecret?: string;
   studentEmailDomains?: string[];
@@ -123,11 +136,14 @@ export function createApp(deps: AppDeps = {}): Express {
   const resolvedJwtSecret = deps.jwtSecret ?? env.jwtSecret;
   const getJwtSecret = () => resolvedJwtSecret;
   const emailAdapter: EmailAdapter = deps.email ?? createDefaultEmailAdapter();
+  const aiAdapter: AiAdapter = deps.ai ?? createAiAdapterFromEnv();
+  const dailyAiLimit = deps.dailyAiLimit ?? env.aiDailyLimitPerUser;
   const studentEmailDomains =
     deps.studentEmailDomains ?? env.studentEmailDomains;
   const authMiddleware = createAuthMiddleware(getJwtSecret);
 
   app.locals.email = emailAdapter;
+  app.locals.ai = aiAdapter;
 
   app.disable("x-powered-by");
   app.use(
@@ -156,11 +172,31 @@ export function createApp(deps: AppDeps = {}): Express {
   );
   app.use(
     "/api/courses",
+    createCourseIntelligenceRouter({
+      prisma,
+      ai: aiAdapter,
+      jwtSecret: resolvedJwtSecret,
+      dailyLimit: dailyAiLimit,
+      detectPgvector: deps.detectPgvector,
+    })
+  );
+  app.use(
+    "/api/courses",
     createCourseRouter({ prisma, jwtSecret: resolvedJwtSecret })
   );
+  app.use("/api/search", createSearchRouter({ prisma }));
   app.use(
     "/api/resources/:id/ratings",
     createRatingRouter({ getPrisma, authMiddleware })
+  );
+  app.use(
+    "/api/resources",
+    createSmartUploadRouter({
+      prisma,
+      ai: aiAdapter,
+      jwtSecret: resolvedJwtSecret,
+      dailyLimit: dailyAiLimit,
+    })
   );
   app.use(
     "/api/resources",
@@ -171,6 +207,13 @@ export function createApp(deps: AppDeps = {}): Express {
     createResourceRouter({
       prisma,
       storage: storageAdapter,
+      jwtSecret: resolvedJwtSecret,
+    })
+  );
+  app.use(
+    "/api/moderation",
+    createModerationIntelligenceRouter({
+      prisma,
       jwtSecret: resolvedJwtSecret,
     })
   );

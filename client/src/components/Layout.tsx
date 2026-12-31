@@ -1,9 +1,30 @@
-import { type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { Footer } from "./Footer";
 import Header from "./Header";
+import Sidebar from "./Sidebar";
 import { Banner, ColdStartBanner } from "./ui";
+
+const SIDEBAR_COLLAPSED_KEY = "camparc.sidebarCollapsed";
+
+function readSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function saveSidebarCollapsed(value: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_KEY, String(value));
+  } catch {
+    // Ignore storage quota or private-mode access errors.
+  }
+}
 
 export interface LayoutProps {
   children: ReactNode;
@@ -12,6 +33,27 @@ export interface LayoutProps {
 export function Layout({ children }: LayoutProps) {
   const { user, loading, isVerified } = useAuth();
   const location = useLocation();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() =>
+    readSidebarCollapsed()
+  );
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  const toggleSidebar = useCallback(() => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      saveSidebarCollapsed(next);
+      return next;
+    });
+  }, []);
+
+  const openMobileSidebar = useCallback(() => {
+    setMobileSidebarOpen(true);
+  }, []);
+
+  const closeMobileSidebar = useCallback(() => {
+    setMobileSidebarOpen(false);
+  }, []);
 
   const showVerificationNotice =
     !loading && user && !isVerified && location.pathname !== "/verify-email";
@@ -26,11 +68,17 @@ export function Layout({ children }: LayoutProps) {
       </a>
 
       <ColdStartBanner />
-      <Header />
+      <Header
+        sidebarCollapsed={sidebarCollapsed}
+        onToggleSidebar={toggleSidebar}
+        mobileSidebarOpen={mobileSidebarOpen}
+        onOpenMobileSidebar={openMobileSidebar}
+        mobileMenuButtonRef={mobileMenuButtonRef}
+      />
 
       {showVerificationNotice ? (
         <div className="border-b border-unverified-border bg-unverified-soft">
-          <div className="mx-auto max-w-5xl px-4 py-2.5 sm:px-6">
+          <div className="mx-auto max-w-7xl px-4 py-2.5 sm:px-6">
             <Banner
               tone="warning"
               className="border-0 bg-transparent px-0 py-0"
@@ -49,8 +97,8 @@ export function Layout({ children }: LayoutProps) {
                 <span>
                   Your <strong>Alumni Request</strong> is awaiting{" "}
                   <strong>Admin</strong> or <strong>Moderator</strong> approval.
-                  You can browse and download public <strong>Study Resources</strong>{" "}
-                  in the meantime.
+                  You can browse and download public{" "}
+                  <strong>Study Resources</strong> in the meantime.
                 </span>
               ) : (
                 <span>
@@ -65,13 +113,22 @@ export function Layout({ children }: LayoutProps) {
         </div>
       ) : null}
 
-      <main
-        id="main-content"
-        tabIndex={-1}
-        className="mx-auto w-full max-w-5xl flex-1 px-4 py-8 outline-none sm:px-6 sm:py-10"
-      >
-        {children}
-      </main>
+      <div className="mx-auto flex w-full max-w-7xl flex-1">
+        <Sidebar
+          collapsed={sidebarCollapsed}
+          mobileOpen={mobileSidebarOpen}
+          onCloseMobile={closeMobileSidebar}
+          mobileTriggerRef={mobileMenuButtonRef}
+        />
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 px-4 py-6 outline-none sm:px-6 sm:py-8 lg:px-8"
+        >
+          {children}
+        </main>
+      </div>
 
       <Footer />
     </div>

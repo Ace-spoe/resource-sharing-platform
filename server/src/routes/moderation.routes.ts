@@ -67,6 +67,26 @@ function isQueueTab(value: unknown): value is QueueTab {
   );
 }
 
+async function bumpCourseAiContentVersion(
+  prisma: PrismaClient,
+  courseId: string
+): Promise<void> {
+  if (
+    typeof (prisma as { course?: { update?: unknown } }).course?.update !==
+    "function"
+  ) {
+    return;
+  }
+  try {
+    await prisma.course.update({
+      where: { id: courseId },
+      data: { aiContentVersion: { increment: 1 } },
+    });
+  } catch (error) {
+    console.error("Failed to bump course aiContentVersion", courseId, error);
+  }
+}
+
 export function createModerationResourceRouter(
   deps: ModerationRouterDeps
 ): Router {
@@ -147,6 +167,8 @@ export function createModerationResourceRouter(
             takenDownBy: { select: { id: true, name: true } },
           },
         });
+
+        await bumpCourseAiContentVersion(prisma, resource.courseId);
 
         res.json({
           success: true,
@@ -242,6 +264,8 @@ export function createModerationResourceRouter(
           },
         });
 
+        await bumpCourseAiContentVersion(prisma, resource.courseId);
+
         res.json({
           success: true,
           data: updated,
@@ -269,7 +293,7 @@ export function createModerationResourceRouter(
 
         const resource = await prisma.resource.findUnique({
           where: { id },
-          select: { id: true, verificationStatus: true },
+          select: { id: true, courseId: true, verificationStatus: true },
         });
 
         if (!resource) {
@@ -303,6 +327,8 @@ export function createModerationResourceRouter(
             takenDownBy: { select: { id: true, name: true } },
           },
         });
+
+        await bumpCourseAiContentVersion(prisma, resource.courseId);
 
         res.json({
           success: true,
@@ -376,7 +402,7 @@ export function createModerationResourceRouter(
 
         const resource = await prisma.resource.findUnique({
           where: { id },
-          select: { id: true, verificationStatus: true },
+          select: { id: true, courseId: true, verificationStatus: true },
         });
 
         if (!resource || resource.verificationStatus === "taken_down") {

@@ -151,6 +151,10 @@ describe("UploadResourcePage", () => {
     );
 
     await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
+
+    await user.click(
       screen.getByRole("button", { name: /upload study resource/i })
     );
 
@@ -222,6 +226,10 @@ describe("UploadResourcePage", () => {
     await user.type(screen.getByLabelText(/tags/i), "threads, scheduling");
 
     await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
+
+    await user.click(
       screen.getByRole("button", { name: /upload study resource/i })
     );
 
@@ -286,6 +294,9 @@ describe("UploadResourcePage", () => {
     });
     await user.selectOptions(screen.getByLabelText(/^course/i), "course-csc101");
     await user.type(screen.getByLabelText(/^title/i), "Re-upload Attempt");
+    await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
     await user.click(
       screen.getByRole("button", { name: /upload study resource/i })
     );

@@ -1,22 +1,14 @@
-import {
-  BookOpen,
-  Download,
-  File,
-  FileText,
-  Presentation,
-  Star,
-  User,
-} from "lucide-react";
+import { Download, Star, User } from "lucide-react";
 import { Link } from "react-router-dom";
 import { getApiBaseUrl } from "../api/client";
-import type { ResourceType, StudyResource } from "../types/api";
+import type { StudyResource } from "../types/api";
 import {
   formatExamType,
   formatFileSize,
   formatResourceType,
   formatSemester,
 } from "../utils/archive";
-import { CodePill, VerificationBadge } from "./ui";
+import { CodePill, Tag, VerificationBadge } from "./ui";
 
 export type StudyResourceLike = StudyResource;
 
@@ -25,13 +17,6 @@ export interface ResourceRowProps {
   showCourse?: boolean;
   className?: string;
 }
-
-const TYPE_ICONS: Record<ResourceType, typeof FileText> = {
-  past_exam: FileText,
-  notes: BookOpen,
-  slides: Presentation,
-  other: File,
-};
 
 function parseNumericRating(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -54,7 +39,6 @@ export function ResourceRow({
   showCourse = true,
   className = "",
 }: ResourceRowProps) {
-  const Icon = TYPE_ICONS[resource.resourceType] ?? File;
   const ratingCount =
     typeof resource.ratingCount === "number" ? resource.ratingCount : 0;
   const averageRating = getAverageRating(resource);
@@ -62,8 +46,9 @@ export function ResourceRow({
 
   const formattedSize = formatFileSize(resource.fileSize);
   const downloadUrl = `${getApiBaseUrl()}/api/resources/${encodeURIComponent(resource.id)}/download`;
+  const resourceTypeLabel = formatResourceType(resource.resourceType);
 
-  const metadataParts: string[] = [formatResourceType(resource.resourceType)];
+  const metadataParts: string[] = [];
   if (resource.academicYear) {
     metadataParts.push(resource.academicYear);
   }
@@ -77,33 +62,59 @@ export function ResourceRow({
   return (
     <article
       className={[
-        "flex flex-col gap-3 px-4 py-4 transition-colors duration-150 hover:bg-subtle/50 sm:flex-row sm:items-center sm:justify-between sm:gap-5 sm:px-5",
+        "flex flex-col gap-3 px-4 py-3 transition-colors duration-150 hover:bg-subtle/50 sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-4",
         className,
       ]
         .filter(Boolean)
         .join(" ")}
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
-        <span
-          className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border bg-subtle text-ink-secondary"
-          aria-hidden="true"
-        >
-          <Icon className="h-4 w-4" strokeWidth={1.6} />
-        </span>
-
-        <div className="min-w-0 flex-1 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
-            <Link
-              to={`/resources/${resource.id}`}
-              className="min-w-0 font-medium leading-snug text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        {hasRatings ? (
+          <div
+            className="flex w-12 shrink-0 flex-col items-center justify-center rounded-lg border border-border bg-canvas py-1.5 text-center sm:w-14"
+            aria-label={`Resource rating ${averageRating.toFixed(1)} out of 5 from ${ratingCount} ${ratingCount === 1 ? "rating" : "ratings"}`}
+          >
+            <div className="inline-flex items-center gap-0.5">
+              <Star
+                className="h-3 w-3 shrink-0 fill-accent text-accent"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              <span className="font-mono text-xs font-semibold leading-none text-ink tabular-nums">
+                {averageRating.toFixed(1)}
+              </span>
+            </div>
+            <span className="mt-1 font-mono text-[11px] leading-none text-ink-muted tabular-nums">
+              ({ratingCount})
+            </span>
+          </div>
+        ) : (
+          <div className="flex w-12 shrink-0 flex-col items-center justify-center rounded-lg border border-border bg-subtle/50 py-1.5 text-center sm:w-14">
+            <span
+              className="font-mono text-xs leading-none text-ink-muted"
+              aria-hidden="true"
             >
-              {resource.title}
-            </Link>
-            <VerificationBadge status={resource.verificationStatus} />
+              —
+            </span>
+            <span className="sr-only">No ratings</span>
+          </div>
+        )}
+
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-1.5">
             {showCourse && resource.course?.code ? (
               <CodePill>{resource.course.code}</CodePill>
             ) : null}
+            <Tag>{resourceTypeLabel}</Tag>
+            <VerificationBadge status={resource.verificationStatus} />
           </div>
+
+          <Link
+            to={`/resources/${resource.id}`}
+            className="block min-w-0 text-[15px] font-medium leading-snug text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            {resource.title}
+          </Link>
 
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-muted">
             {metadataParts.map((part, index) => {
@@ -111,13 +122,18 @@ export function ResourceRow({
                 resource.academicYear && part === resource.academicYear
               );
               return (
-                <span key={`${part}-${index}`} className="inline-flex items-center gap-2">
+                <span
+                  key={`${part}-${index}`}
+                  className="inline-flex items-center gap-2"
+                >
                   {index > 0 ? (
                     <span className="text-border-strong" aria-hidden="true">
                       /
                     </span>
                   ) : null}
-                  <span className={isMonoPart ? "font-mono tabular-nums" : undefined}>
+                  <span
+                    className={isMonoPart ? "font-mono tabular-nums" : undefined}
+                  >
                     {part}
                   </span>
                 </span>
@@ -126,9 +142,11 @@ export function ResourceRow({
 
             {formattedSize ? (
               <span className="inline-flex items-center gap-2">
-                <span className="text-border-strong" aria-hidden="true">
-                  /
-                </span>
+                {metadataParts.length > 0 ? (
+                  <span className="text-border-strong" aria-hidden="true">
+                    /
+                  </span>
+                ) : null}
                 <span className="font-mono tabular-nums">{formattedSize}</span>
               </span>
             ) : null}
@@ -147,34 +165,17 @@ export function ResourceRow({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-3 pl-11 sm:justify-end sm:gap-4 sm:pl-0">
-        {hasRatings ? (
-          <div
-            className="inline-flex items-center gap-1 text-xs text-ink-secondary"
-            aria-label={`Resource rating ${averageRating.toFixed(1)} out of 5 from ${ratingCount} ${ratingCount === 1 ? "rating" : "ratings"}`}
-          >
-            <Star
-              className="h-3.5 w-3.5 shrink-0 fill-accent text-accent"
-              strokeWidth={1.6}
-              aria-hidden="true"
-            />
-            <span className="font-mono font-medium text-ink tabular-nums">
-              {averageRating.toFixed(1)}
-            </span>
-            <span className="font-mono text-ink-muted tabular-nums">
-              ({ratingCount})
-            </span>
-          </div>
-        ) : (
-          <span className="text-xs text-ink-muted">No ratings</span>
-        )}
-
+      <div className="flex shrink-0 items-center pl-15 sm:pl-0">
         <a
           href={downloadUrl}
           aria-label={`Download ${resource.title}`}
           className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-sm font-medium text-ink transition-colors duration-150 hover:bg-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent sm:min-h-9"
         >
-          <Download className="h-4 w-4 shrink-0 text-ink-secondary" strokeWidth={1.6} aria-hidden="true" />
+          <Download
+            className="h-4 w-4 shrink-0 text-ink-secondary"
+            strokeWidth={1.6}
+            aria-hidden="true"
+          />
           <span>Download</span>
         </a>
       </div>

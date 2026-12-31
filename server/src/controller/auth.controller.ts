@@ -92,7 +92,7 @@ async function sendVerificationCodeSafely(params: {
   name: string;
   code: string;
 }): Promise<boolean> {
-  if (!params.emailAdapter) {
+  if (!params.emailAdapter || params.emailAdapter.enabled === false) {
     return false;
   }
 

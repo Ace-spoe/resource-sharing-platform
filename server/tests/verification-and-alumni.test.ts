@@ -10,6 +10,7 @@ import {
   buildVerificationEmail,
   createBrevoEmailAdapter,
   createGmailApiEmailAdapter,
+  createManualEmailAdapter,
   createResendEmailAdapter,
   type EmailMessage,
 } from "../src/adapters/email";
@@ -700,6 +701,31 @@ describe("Gmail API HTTPS email adapter", () => {
         return true;
       }
     );
+  });
+});
+
+describe("Manual email adapter", () => {
+  it("disables outbound delivery and never logs verification codes", async () => {
+    const adapter = createManualEmailAdapter();
+    assert.equal(adapter.enabled, false);
+
+    const logged: unknown[][] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => {
+      logged.push(args);
+    };
+    try {
+      await adapter.sendEmail({
+        to: "student@aau.edu.et",
+        subject: "Verify",
+        htmlContent: "<p>999888</p>",
+        textContent: "999888",
+      });
+    } finally {
+      console.log = originalLog;
+    }
+
+    assert.equal(logged.length, 0);
   });
 });
 

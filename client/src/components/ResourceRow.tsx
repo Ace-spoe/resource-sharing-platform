@@ -84,7 +84,7 @@ export function ResourceRow({
                 {averageRating.toFixed(1)}
               </span>
             </div>
-            <span className="mt-1 font-mono text-[11px] leading-none text-ink-muted tabular-nums">
+            <span className="mt-1 font-mono text-xs leading-none text-ink-muted tabular-nums">
               ({ratingCount})
             </span>
           </div>
@@ -111,7 +111,7 @@ export function ResourceRow({
 
           <Link
             to={`/resources/${resource.id}`}
-            className="block min-w-0 text-[15px] font-medium leading-snug text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            className="block min-w-0 text-base font-medium leading-snug text-ink transition-colors hover:text-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
           >
             {resource.title}
           </Link>

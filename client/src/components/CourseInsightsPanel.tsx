@@ -7,7 +7,7 @@ import type {
   CourseInsightsData,
   CourseTopicInsight,
 } from "../types/api";
-import { Banner, Button, Skeleton, Tag } from "./ui";
+import { Banner, Button, Skeleton, Tag, VerificationBadge } from "./ui";
 
 export interface CourseInsightsPanelProps {
   courseId: string;
@@ -297,6 +297,11 @@ export function CourseInsightsPanel({
                               />
                               <span>{src.title}</span>
                             </Link>
+                            {src.verificationStatus ? (
+                              <VerificationBadge
+                                status={src.verificationStatus}
+                              />
+                            ) : null}
                             <span className="font-mono text-xs text-ink-muted tabular-nums">
                               p. {src.pageNo}
                             </span>

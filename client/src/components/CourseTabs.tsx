@@ -74,7 +74,7 @@ export function CourseTabs({
       role="tablist"
       aria-label="Course sections"
       className={[
-        "flex items-center gap-1 overflow-x-auto border-b border-border",
+        "flex items-center gap-0.5 overflow-x-auto border-b border-border [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:gap-1",
         className,
       ]
         .filter(Boolean)
@@ -103,7 +103,7 @@ export function CourseTabs({
             }}
             onKeyDown={(event) => handleKeyDown(event, index)}
             className={[
-              "relative inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap px-3.5 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent",
+              "relative inline-flex min-h-11 shrink-0 cursor-pointer items-center whitespace-nowrap px-2.5 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent sm:px-3.5",
               isSelected
                 ? "text-accent after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:border-b-2 after:border-accent"
                 : "text-ink-secondary hover:text-ink",

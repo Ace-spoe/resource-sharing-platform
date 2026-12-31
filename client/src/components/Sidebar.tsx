@@ -462,7 +462,7 @@ export function Sidebar({
             className="fixed inset-0 cursor-default bg-ink/30 backdrop-blur-[1px]"
           />
 
-          <div className="relative z-10 flex h-full w-[min(18rem,82vw)] flex-col border-r border-border bg-surface shadow-lg">
+          <div className="relative z-10 flex h-full w-[min(18rem,82vw)] flex-col border-r border-border bg-surface [box-shadow:var(--shadow-hairline)]">
             <div className="flex h-14 shrink-0 items-center justify-between border-b border-border px-4">
               <span className="font-serif text-base font-semibold text-ink">
                 Browse archive

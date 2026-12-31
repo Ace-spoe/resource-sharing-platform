@@ -7,6 +7,7 @@ import { createAuthMiddleware } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/requireRole";
 import { createRequireVerified } from "../middleware/requireVerified";
 import { getCourseInsights } from "../services/examInsights";
+import { enqueueJob } from "../services/jobQueue";
 import {
   askCourse,
   CourseNotFoundError,
@@ -264,6 +265,7 @@ export function createModerationIntelligenceRouter(
             },
           },
           orderBy: [{ updatedAt: "desc" }, { pageNo: "asc" }],
+          take: 100,
         });
 
         const data = pages.filter(
@@ -378,7 +380,7 @@ export function createModerationIntelligenceRouter(
           },
         });
 
-        if (!existing) {
+        if (!existing || existing.resource.verificationStatus === "taken_down") {
           res.status(404).json({
             success: false,
             message: "OCR page not found",
@@ -399,64 +401,97 @@ export function createModerationIntelligenceRouter(
           return;
         }
 
-        const updated = await prisma.resourcePage.update({
-          where: { id: pageId },
-          data: {
-            ...(correctedText !== undefined ? { text: correctedText } : {}),
-            needsReview: body.needsReview ?? false,
-            ...(reviewNote !== undefined ? { reviewNote } : {}),
-            reviewedById: req.user.id,
-            reviewedAt: new Date(),
-          },
-          select: {
-            id: true,
-            resourceId: true,
-            pageNo: true,
-            text: true,
-            extractionMethod: true,
-            ocrConfidence: true,
-            needsReview: true,
-            reviewNote: true,
-            updatedAt: true,
-            resource: {
-              select: {
-                id: true,
-                title: true,
-                courseId: true,
-                verificationStatus: true,
-                course: { select: { id: true, code: true, title: true } },
-              },
+        const applyUpdate = async (tx: PrismaClient) => {
+          const page = await tx.resourcePage.update({
+            where: { id: pageId },
+            data: {
+              ...(correctedText !== undefined ? { text: correctedText } : {}),
+              needsReview: body.needsReview ?? false,
+              ...(reviewNote !== undefined ? { reviewNote } : {}),
+              reviewedById: req.user!.id,
+              reviewedAt: new Date(),
             },
-          },
-        });
-
-        if (correctedText !== undefined) {
-          await prisma.chunk.deleteMany({
-            where: {
-              resourceId: existing.resourceId,
-              pageNo: existing.pageNo,
+            select: {
+              id: true,
+              resourceId: true,
+              pageNo: true,
+              text: true,
+              extractionMethod: true,
+              ocrConfidence: true,
+              needsReview: true,
+              reviewNote: true,
+              updatedAt: true,
+              resource: {
+                select: {
+                  id: true,
+                  title: true,
+                  courseId: true,
+                  verificationStatus: true,
+                  course: { select: { id: true, code: true, title: true } },
+                },
+              },
             },
           });
 
-          const newChunks = chunkPageText(correctedText);
-          if (newChunks.length > 0) {
-            await prisma.chunk.createMany({
-              data: newChunks.map((text, chunkIndex) => ({
+          if (correctedText !== undefined) {
+            await tx.chunk.deleteMany({
+              where: {
+                resourceId: existing.resourceId,
+                pageNo: existing.pageNo,
+              },
+            });
+
+            const newChunks = chunkPageText(correctedText);
+            if (newChunks.length > 0) {
+              await tx.chunk.createMany({
+                data: newChunks.map((text, chunkIndex) => ({
+                  resourceId: existing.resourceId,
+                  courseId: existing.resource.courseId,
+                  pageNo: existing.pageNo,
+                  chunkIndex,
+                  text,
+                  embeddingFloats: [],
+                })),
+              });
+            }
+          }
+
+          await tx.course.update({
+            where: { id: existing.resource.courseId },
+            data: { aiContentVersion: { increment: 1 } },
+          });
+
+          return page;
+        };
+
+        const updated =
+          typeof prisma.$transaction === "function"
+            ? await prisma.$transaction((tx) =>
+                applyUpdate(tx as unknown as PrismaClient)
+              )
+            : await applyUpdate(prisma);
+
+        if (correctedText !== undefined) {
+          const canEnqueue =
+            typeof (prisma as { job?: { create?: unknown } }).job?.create ===
+            "function";
+          if (canEnqueue) {
+            try {
+              await enqueueJob(prisma, {
+                type: "embed_resource",
                 resourceId: existing.resourceId,
                 courseId: existing.resource.courseId,
-                pageNo: existing.pageNo,
-                chunkIndex,
-                text,
-                embeddingFloats: [],
-              })),
-            });
+                idempotencyKey: `embed_resource:${existing.resourceId}:${Date.now()}`,
+              });
+            } catch (enqueueError) {
+              console.error(
+                "Failed to enqueue embed_resource job for resource",
+                existing.resourceId,
+                enqueueError
+              );
+            }
           }
         }
-
-        await prisma.course.update({
-          where: { id: existing.resource.courseId },
-          data: { aiContentVersion: { increment: 1 } },
-        });
 
         res.json({
           success: true,
@@ -527,6 +562,7 @@ export function createModerationIntelligenceRouter(
             },
           },
           orderBy: [{ course: { code: "asc" } }, { name: "asc" }],
+          take: 100,
         });
 
         const data = topics.map((topic) => {
@@ -696,10 +732,28 @@ export function createModerationIntelligenceRouter(
           return;
         }
 
-        const updated = await prisma.topic.update({
-          where: { id: topicId },
-          data: updateData,
-        });
+        let updated;
+        try {
+          updated = await prisma.topic.update({
+            where: { id: topicId },
+            data: updateData,
+          });
+        } catch (updateError) {
+          if (
+            typeof updateError === "object" &&
+            updateError !== null &&
+            "code" in updateError &&
+            (updateError as { code?: unknown }).code === "P2002"
+          ) {
+            res.status(409).json({
+              success: false,
+              message:
+                "A topic with this name or slug already exists in this course",
+            });
+            return;
+          }
+          throw updateError;
+        }
 
         await prisma.course.update({
           where: { id: existing.courseId },
@@ -744,10 +798,18 @@ export function createModerationIntelligenceRouter(
             topicId: true,
             text: true,
             approved: true,
+            resource: {
+              select: {
+                verificationStatus: true,
+              },
+            },
           },
         });
 
-        if (!existing) {
+        if (
+          !existing ||
+          existing.resource?.verificationStatus === "taken_down"
+        ) {
           res.status(404).json({
             success: false,
             message: "Question not found",

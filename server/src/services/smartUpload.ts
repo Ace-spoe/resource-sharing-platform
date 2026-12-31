@@ -13,7 +13,7 @@ import {
   type ResourceType,
   type Semester,
 } from "../utils/validation";
-import { checkAndConsumeAiQuota } from "./aiQuota";
+import { checkAndConsumeAiQuota, refundAiQuota } from "./aiQuota";
 import {
   defaultUnpdfExtractor,
   MAX_OCR_PDF_BYTES,
@@ -161,10 +161,12 @@ export async function suggestResourceMetadataService(
   }
 
   const limit = deps.dailyLimit ?? env.aiDailyLimitPerUser;
+  const quotaNow = new Date();
   const quota = await checkAndConsumeAiQuota(prisma, {
     userId: input.userId,
     feature: "suggest",
     limit,
+    now: quotaNow,
   });
 
   if (!quota.allowed) {
@@ -207,27 +209,61 @@ export async function suggestResourceMetadataService(
         ? sanitizeTextForAi(suggestion.academicYear).slice(0, 20)
         : null;
 
+    const semester = normalizeOptionalEnum(suggestion.semester, SEMESTERS);
+    const resourceType = normalizeOptionalEnum(
+      suggestion.resourceType,
+      RESOURCE_TYPES
+    );
+    const examType = normalizeOptionalEnum(suggestion.examType, EXAM_TYPES);
+    const tags = sanitizeTags(suggestion.tags);
+
+    const hasUsefulSuggestion = Boolean(
+      title ||
+        matchedCourse ||
+        academicYear ||
+        semester ||
+        resourceType ||
+        examType ||
+        tags.length > 0
+    );
+
+    if (!hasUsefulSuggestion) {
+      await refundAiQuota(prisma, {
+        userId: input.userId,
+        feature: "suggest",
+        now: quotaNow,
+      }).catch(() => undefined);
+      return {
+        suggested: false,
+        fallbackReason: "ai_error",
+        tags: [],
+        remainingQuota: Math.min(limit, quota.remaining + 1),
+      };
+    }
+
     return {
       suggested: true,
       ...(title ? { title } : {}),
       courseId: matchedCourse?.id ?? null,
       courseCode: matchedCourse?.code ?? null,
       academicYear,
-      semester: normalizeOptionalEnum(suggestion.semester, SEMESTERS),
-      resourceType: normalizeOptionalEnum(
-        suggestion.resourceType,
-        RESOURCE_TYPES
-      ),
-      examType: normalizeOptionalEnum(suggestion.examType, EXAM_TYPES),
-      tags: sanitizeTags(suggestion.tags),
+      semester,
+      resourceType,
+      examType,
+      tags,
       remainingQuota: quota.remaining,
     };
   } catch {
+    await refundAiQuota(prisma, {
+      userId: input.userId,
+      feature: "suggest",
+      now: quotaNow,
+    }).catch(() => undefined);
     return {
       suggested: false,
       fallbackReason: "ai_error",
       tags: [],
-      remainingQuota: quota.remaining,
+      remainingQuota: Math.min(limit, quota.remaining + 1),
     };
   }
 }
@@ -306,6 +342,18 @@ export function createSmartUploadRouter(deps: SmartUploadRouterDeps): Router {
           res.status(400).json({
             success: false,
             message: "A file is required for metadata suggestions.",
+          });
+          return;
+        }
+
+        const noPiiConfirmed =
+          req.body?.noPiiConfirmed === "true" ||
+          req.body?.noPiiConfirmed === true;
+        if (!noPiiConfirmed) {
+          res.status(400).json({
+            success: false,
+            message:
+              "Please confirm the file contains no personal data before using smart suggestions.",
           });
           return;
         }

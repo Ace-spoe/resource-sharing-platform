@@ -377,12 +377,14 @@ export async function ingestResourceById(
       },
     });
 
-    await prisma.course.update({
-      where: { id: resource.courseId },
-      data: {
-        aiContentVersion: { increment: 1 },
-      },
-    });
+    if (pageCount > 0) {
+      await prisma.course.update({
+        where: { id: resource.courseId },
+        data: {
+          aiContentVersion: { increment: 1 },
+        },
+      });
+    }
 
     const hasNonEmptyPage = pages.some((page) => page.text.trim().length > 0);
     if (resource.resourceType === "past_exam" && hasNonEmptyPage) {
@@ -410,4 +412,92 @@ export async function ingestResourceById(
     });
     throw error;
   }
+}
+
+/**
+ * Generates and persists embeddings for all chunks of a non-taken_down resource
+ * in batches, updating the optional pgvector column when present and bumping
+ * Course.aiContentVersion if any chunk was embedded.
+ */
+export async function embedResourceChunks(
+  deps: { prisma: PrismaClient; ai: AiAdapter },
+  resourceId: string
+): Promise<{ embeddedCount: number }> {
+  const { prisma, ai } = deps;
+  if (!ai.isAvailable()) {
+    return { embeddedCount: 0 };
+  }
+
+  const resource = await prisma.resource.findUnique({
+    where: { id: resourceId },
+    select: {
+      id: true,
+      courseId: true,
+      verificationStatus: true,
+    },
+  });
+
+  if (!resource || resource.verificationStatus === "taken_down") {
+    return { embeddedCount: 0 };
+  }
+
+  const chunks = await prisma.chunk.findMany({
+    where: { resourceId },
+    select: { id: true, text: true },
+    orderBy: [{ pageNo: "asc" }, { chunkIndex: "asc" }],
+  });
+
+  if (chunks.length === 0) {
+    return { embeddedCount: 0 };
+  }
+
+  const embeddings = await embedChunksInBatches(
+    ai,
+    chunks.map((chunk) => chunk.text)
+  );
+  const canWriteVector =
+    embeddings.some(
+      (vec) => vec !== null && vec.length === EXPECTED_VECTOR_DIM
+    ) && (await hasPgvectorEmbeddingColumn(prisma));
+
+  let embeddedCount = 0;
+
+  for (let i = 0; i < chunks.length; i += 1) {
+    const embedding = embeddings[i];
+    if (!embedding) continue;
+
+    const chunk = chunks[i];
+    await prisma.chunk.update({
+      where: { id: chunk.id },
+      data: { embeddingFloats: embedding },
+    });
+
+    if (canWriteVector && typeof prisma.$executeRaw === "function") {
+      const vectorLiteral = toVectorLiteral(embedding);
+      if (vectorLiteral) {
+        try {
+          await prisma.$executeRaw`
+            UPDATE chunks
+            SET embedding = ${vectorLiteral}::vector(768)
+            WHERE id = ${chunk.id}::uuid
+          `;
+        } catch {
+          // Keep embeddingFloats even if pgvector cast fails.
+        }
+      }
+    }
+
+    embeddedCount += 1;
+  }
+
+  if (embeddedCount > 0) {
+    await prisma.course.update({
+      where: { id: resource.courseId },
+      data: {
+        aiContentVersion: { increment: 1 },
+      },
+    });
+  }
+
+  return { embeddedCount };
 }

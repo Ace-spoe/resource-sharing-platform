@@ -382,6 +382,29 @@ describe("UploadResourcePage Smart Upload & privacy checkbox", () => {
     );
 
     expect(
+      await screen.findByText(
+        /confirm that this file contains no personal data before requesting suggestions/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /check the privacy confirmation checkbox below before sending this file for suggestions/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      fetchSpy.mock.calls.some(([url]) =>
+        String(url).endsWith("/api/resources/suggest")
+      )
+    ).toBe(false);
+
+    await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
+    await user.click(
+      screen.getByRole("button", { name: /suggest details from file/i })
+    );
+
+    expect(
       await screen.findByText(/suggested from file — review before uploading/i)
     ).toBeInTheDocument();
 
@@ -398,6 +421,9 @@ describe("UploadResourcePage Smart Upload & privacy checkbox", () => {
       String(url).endsWith("/api/resources/suggest")
     );
     expect(suggestCall?.[1]?.body).toBeInstanceOf(FormData);
+    expect((suggestCall?.[1]?.body as FormData).get("noPiiConfirmed")).toBe(
+      "true"
+    );
   });
 
   it("falls back gracefully when suggest returns suggested: false", async () => {
@@ -441,6 +467,9 @@ describe("UploadResourcePage Smart Upload & privacy checkbox", () => {
       new File(["%PDF-1.4"], "notes.pdf", { type: "application/pdf" })
     );
 
+    await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
     await user.click(
       screen.getByRole("button", { name: /suggest details from file/i })
     );

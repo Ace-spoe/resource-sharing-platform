@@ -21,9 +21,9 @@ export interface AiQuotaClient {
         userId: string;
         day: string;
         feature: string;
-        count: { lt: number };
+        count: { lt: number } | { gt: number };
       };
-      data: { count: { increment: number } };
+      data: { count: { increment: number } | { decrement: number } };
     }) => Promise<{ count: number }>;
     findUnique: (args: {
       where: {
@@ -138,6 +138,36 @@ export async function checkAndConsumeAiQuota(
     limit,
     remaining: 0,
   };
+}
+
+export interface AiQuotaRefundInput {
+  userId: string;
+  feature: string;
+  now?: Date;
+}
+
+/**
+ * Safely decrements a user's daily AI quota for a feature (only when count > 0)
+ * so AI errors or refusals never permanently burn quota.
+ */
+export async function refundAiQuota(
+  prisma: AiQuotaClient,
+  input: AiQuotaRefundInput
+): Promise<void> {
+  const { userId, feature, now = new Date() } = input;
+  const day = getUtcDayKey(now);
+
+  await prisma.aiUsage.updateMany({
+    where: {
+      userId,
+      day,
+      feature,
+      count: { gt: 0 },
+    },
+    data: {
+      count: { decrement: 1 },
+    },
+  });
 }
 
 export async function getRemainingAiQuota(

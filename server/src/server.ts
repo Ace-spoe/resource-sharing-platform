@@ -3,7 +3,10 @@ import { createApp } from "./app";
 import { env } from "./config/env";
 import { getDefaultPrisma } from "./db/prisma";
 import { extractTopicsForResource } from "./services/examInsights";
-import { ingestResourceById } from "./services/ingestion";
+import {
+  embedResourceChunks,
+  ingestResourceById,
+} from "./services/ingestion";
 import { startJobWorker } from "./services/jobQueue";
 
 async function start(): Promise<void> {
@@ -37,6 +40,10 @@ async function start(): Promise<void> {
           extract_topics: async (job) => {
             if (!job.resourceId) return;
             await extractTopicsForResource({ prisma, ai }, job.resourceId);
+          },
+          embed_resource: async (job) => {
+            if (!job.resourceId) return;
+            await embedResourceChunks({ prisma, ai }, job.resourceId);
           },
         },
       })

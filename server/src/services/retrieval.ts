@@ -47,7 +47,7 @@ interface RawTsvRow {
   tsvScore: number | null;
 }
 
-let cachedHasPgvector: boolean | null = null;
+const vectorColumnCache = new WeakMap<object, boolean>();
 
 function isValidVector(value: unknown): value is number[] {
   return (
@@ -72,25 +72,32 @@ async function detectPgvectorColumn(
     }
   }
 
-  if (cachedHasPgvector !== null) {
-    return cachedHasPgvector;
+  const cached = vectorColumnCache.get(deps.prisma as object);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  if (typeof deps.prisma.$queryRaw !== "function") {
+    vectorColumnCache.set(deps.prisma as object, false);
+    return false;
   }
 
   try {
     const rows = await deps.prisma.$queryRaw<Array<{ ok: number }>>`
       SELECT 1 AS ok
       FROM information_schema.columns
-      WHERE table_schema = 'public'
+      WHERE table_schema = current_schema()
         AND table_name = 'chunks'
         AND column_name = 'embedding'
       LIMIT 1
     `;
-    cachedHasPgvector = Array.isArray(rows) && rows.length > 0;
+    const exists = Array.isArray(rows) && rows.length > 0;
+    vectorColumnCache.set(deps.prisma as object, exists);
+    return exists;
   } catch {
-    cachedHasPgvector = false;
+    vectorColumnCache.set(deps.prisma as object, false);
+    return false;
   }
-
-  return cachedHasPgvector;
 }
 
 async function tryEmbedQuery(
@@ -115,24 +122,24 @@ async function tryFetchTsvScores(
   query: string
 ): Promise<Map<string, number>> {
   const scores = new Map<string, number>();
+  if (typeof prisma.$queryRaw !== "function") {
+    return scores;
+  }
+
   try {
-    const rows = await prisma.$queryRawUnsafe<RawTsvRow[]>(
-      `
-        SELECT
-          c.id,
-          ts_rank_cd(c.search_vector, websearch_to_tsquery('english', $2))::float8 AS "tsvScore"
-        FROM chunks c
-        INNER JOIN resources r ON r.id = c.resource_id
-        WHERE c.course_id = $1::uuid
-          AND r.verification_status <> 'taken_down'
-          AND c.search_vector IS NOT NULL
-          AND c.search_vector @@ websearch_to_tsquery('english', $2)
-        ORDER BY "tsvScore" DESC
-        LIMIT 60
-      `,
-      courseId,
-      query
-    );
+    const rows = await prisma.$queryRaw<RawTsvRow[]>`
+      SELECT
+        c.id,
+        ts_rank_cd(c.search_vector, websearch_to_tsquery('english', ${query}))::float8 AS "tsvScore"
+      FROM chunks c
+      INNER JOIN resources r ON r.id = c.resource_id
+      WHERE c.course_id = ${courseId}::uuid
+        AND r.verification_status <> 'taken_down'
+        AND c.search_vector IS NOT NULL
+        AND c.search_vector @@ websearch_to_tsquery('english', ${query})
+      ORDER BY "tsvScore" DESC
+      LIMIT 60
+    `;
 
     if (Array.isArray(rows)) {
       for (const row of rows) {
@@ -177,34 +184,29 @@ export async function retrieveCourseChunks(
     if (hasPgvector) {
       try {
         const vectorLiteral = formatVectorLiteral(queryVector);
-        const rows = await prisma.$queryRawUnsafe<RawChunkRow[]>(
-          `
-            SELECT
-              c.id,
-              c.resource_id AS "resourceId",
-              c.course_id AS "courseId",
-              r.title,
-              c.page_no AS "pageNo",
-              c.text,
-              r.verification_status AS "verificationStatus",
-              (1 - (c.embedding <=> $2::vector))::float8 AS "vectorScore",
-              CASE
-                WHEN c.search_vector IS NOT NULL AND $3 <> ''
-                  THEN ts_rank_cd(c.search_vector, websearch_to_tsquery('english', $3))::float8
-                ELSE 0
-              END AS "tsvScore"
-            FROM chunks c
-            INNER JOIN resources r ON r.id = c.resource_id
-            WHERE c.course_id = $1::uuid
-              AND r.verification_status <> 'taken_down'
-              AND c.embedding IS NOT NULL
-            ORDER BY c.embedding <=> $2::vector ASC
-            LIMIT 40
-          `,
-          input.courseId,
-          vectorLiteral,
-          trimmedQuery
-        );
+        const rows = await prisma.$queryRaw<RawChunkRow[]>`
+          SELECT
+            c.id,
+            c.resource_id AS "resourceId",
+            c.course_id AS "courseId",
+            r.title,
+            c.page_no AS "pageNo",
+            c.text,
+            r.verification_status AS "verificationStatus",
+            (1 - (c.embedding <=> ${vectorLiteral}::vector))::float8 AS "vectorScore",
+            CASE
+              WHEN c.search_vector IS NOT NULL AND ${trimmedQuery} <> ''
+                THEN ts_rank_cd(c.search_vector, websearch_to_tsquery('english', ${trimmedQuery}))::float8
+              ELSE 0
+            END AS "tsvScore"
+          FROM chunks c
+          INNER JOIN resources r ON r.id = c.resource_id
+          WHERE c.course_id = ${input.courseId}::uuid
+            AND r.verification_status <> 'taken_down'
+            AND c.embedding IS NOT NULL
+          ORDER BY c.embedding <=> ${vectorLiteral}::vector ASC
+          LIMIT 40
+        `;
 
         const candidates: ScoringCandidate[] = (Array.isArray(rows) ? rows : [])
           .filter(

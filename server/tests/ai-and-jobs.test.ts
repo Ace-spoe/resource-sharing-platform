@@ -13,6 +13,7 @@ import {
   getRemainingAiQuota,
   getUtcDayKey,
   readAiCache,
+  refundAiQuota,
   writeAiCache,
   type AiCacheClient,
   type AiCacheRecord,
@@ -69,10 +70,20 @@ function createFakeQuotaCacheClient() {
       updateMany: async ({ where, data }) => {
         const key = usageKey(where.userId, where.day, where.feature);
         const existing = usage.get(key);
-        if (!existing || existing.count >= where.count.lt) {
+        if (!existing) {
           return { count: 0 };
         }
-        existing.count += data.count.increment;
+        if ("lt" in where.count && existing.count >= where.count.lt) {
+          return { count: 0 };
+        }
+        if ("gt" in where.count && existing.count <= where.count.gt) {
+          return { count: 0 };
+        }
+        if ("increment" in data.count) {
+          existing.count += data.count.increment;
+        } else {
+          existing.count -= data.count.decrement;
+        }
         return { count: 1 };
       },
       findUnique: async ({ where }) => {
@@ -693,6 +704,55 @@ describe("aiQuota and aiCache", () => {
       now: day2,
     });
     assert.deepEqual(nextDay, { allowed: true, used: 1, limit: 2, remaining: 1 });
+  });
+
+  it("refunds quota safely without dropping below zero or creating empty rows", async () => {
+    const { client, usage } = createFakeQuotaCacheClient();
+    const day = new Date("2026-03-09T10:00:00.000Z");
+
+    // Refund when no row exists is a safe no-op.
+    await refundAiQuota(client, { userId: "u-missing", feature: "suggest", now: day });
+    assert.equal(usage.size, 0);
+
+    // Consume 1 of 2, refund 1, verify remaining is back to 2.
+    await checkAndConsumeAiQuota(client, {
+      userId: "u-1",
+      feature: "suggest",
+      limit: 2,
+      now: day,
+    });
+    assert.equal(
+      await getRemainingAiQuota(client, {
+        userId: "u-1",
+        feature: "suggest",
+        limit: 2,
+        now: day,
+      }),
+      1
+    );
+
+    await refundAiQuota(client, { userId: "u-1", feature: "suggest", now: day });
+    assert.equal(
+      await getRemainingAiQuota(client, {
+        userId: "u-1",
+        feature: "suggest",
+        limit: 2,
+        now: day,
+      }),
+      2
+    );
+
+    // Extra refund must not decrement below 0.
+    await refundAiQuota(client, { userId: "u-1", feature: "suggest", now: day });
+    assert.equal(
+      await getRemainingAiQuota(client, {
+        userId: "u-1",
+        feature: "suggest",
+        limit: 2,
+        now: day,
+      }),
+      2
+    );
   });
 
   it("handles cache hit, contentVersion invalidation, expiry, and upsert", async () => {

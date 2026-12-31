@@ -246,11 +246,25 @@ export function UploadResourcePage() {
   const handleSuggestFromFile = async () => {
     if (!file || suggesting) return;
 
+    if (!privacyConfirmed) {
+      setPrivacyError(
+        "Confirm that this file contains no personal data before requesting suggestions."
+      );
+      setSuggestNotice({
+        tone: "info",
+        message:
+          "Check the privacy confirmation checkbox below before sending this file for suggestions.",
+      });
+      return;
+    }
+
+    setPrivacyError(null);
     setSuggesting(true);
     setSuggestNotice(null);
 
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("noPiiConfirmed", "true");
 
     try {
       const res = await apiClient<
@@ -384,6 +398,7 @@ export function UploadResourcePage() {
     formData.append("courseId", courseId);
     formData.append("resourceType", resourceType);
     formData.append("title", trimmedTitle);
+    formData.append("noPiiConfirmed", "true");
 
     if (description.trim()) {
       formData.append("description", description.trim());
@@ -849,6 +864,11 @@ export function UploadResourcePage() {
                   setPrivacyConfirmed(e.target.checked);
                   if (e.target.checked) {
                     setPrivacyError(null);
+                    setSuggestNotice((prev) =>
+                      prev?.message.includes("privacy confirmation checkbox")
+                        ? null
+                        : prev
+                    );
                   }
                 }}
                 className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong accent-accent cursor-pointer"

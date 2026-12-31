@@ -51,6 +51,7 @@ const INSIGHTS_FIXTURE = {
             questionNumber: "2",
             excerpt: "Trace the recursive factorial call stack for n = 4.",
             approved: true,
+            verificationStatus: "verified",
           },
         ],
       },
@@ -71,6 +72,7 @@ const INSIGHTS_FIXTURE = {
             questionNumber: "5",
             excerpt: "Explain pointer arithmetic over a contiguous int array.",
             approved: false,
+            verificationStatus: "unverified",
           },
         ],
       },
@@ -175,9 +177,23 @@ describe("CourseInsightsPanel", () => {
       "href",
       "/resources/res-mid-2024?page=4"
     );
+    const sourceItem = sourceLink.closest("li")!;
+    expect(within(sourceItem).getByText("Verified")).toBeInTheDocument();
     expect(screen.getByText("p. 4")).toBeInTheDocument();
     expect(
       screen.getByText(/trace the recursive factorial call stack/i)
+    ).toBeInTheDocument();
+
+    // Expand native <details> for Pointers source questions to verify Unverified badge
+    const pointersToggle = screen.getAllByText(/source questions \(1\)/i)[1];
+    await user.click(pointersToggle);
+
+    const pointersSourceLink = await screen.findByRole("link", {
+      name: /csc101 final exam/i,
+    });
+    const pointersSourceItem = pointersSourceLink.closest("li")!;
+    expect(
+      within(pointersSourceItem).getByText("Unverified")
     ).toBeInTheDocument();
   });
 
@@ -467,6 +483,58 @@ describe("ModerationIntelligenceTab", () => {
       text: "Recursion base case stops infinite calls.",
       needsReview: false,
       reviewNote: "Fixed OCR typos",
+    });
+  });
+
+  it("sends reviewNote: null when a moderator clears an existing review note", async () => {
+    const user = userEvent.setup({ delay: null });
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/api/moderation/ocr-pages")) {
+          return jsonResponse({
+            success: true,
+            data: [{ ...OCR_PAGE_FIXTURE, reviewNote: "Previous note" }],
+          });
+        }
+        if (
+          url.endsWith("/api/moderation/ocr-pages/page-ocr-1") &&
+          init?.method === "PATCH"
+        ) {
+          return jsonResponse({
+            success: true,
+            data: { ...OCR_PAGE_FIXTURE, needsReview: false, reviewNote: null },
+          });
+        }
+        return jsonResponse({ success: false, message: `Unhandled ${url}` }, 404);
+      });
+
+    render(
+      <MemoryRouter>
+        <ModerationIntelligenceTab />
+      </MemoryRouter>
+    );
+
+    const noteInput = await screen.findByLabelText(/review note/i);
+    expect(noteInput).toHaveValue("Previous note");
+    await user.clear(noteInput);
+    await user.click(screen.getByRole("button", { name: /approve & save/i }));
+
+    expect(
+      await screen.findByText(/approved ocr text for "scanned midterm 2023"/i)
+    ).toBeInTheDocument();
+
+    const patchCall = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        String(url).endsWith("/api/moderation/ocr-pages/page-ocr-1") &&
+        init?.method === "PATCH"
+    );
+    expect(patchCall).toBeTruthy();
+    expect(JSON.parse(String(patchCall?.[1]?.body))).toEqual({
+      text: OCR_PAGE_FIXTURE.text,
+      needsReview: false,
+      reviewNote: null,
     });
   });
 

@@ -176,40 +176,65 @@ export async function extractPagesFromFile(
       return [fallback];
     }
 
-    const pages: ExtractedPage[] = [];
+    const pages: ExtractedPage[] = new Array(rawPages.length);
+    const lowTextPages: Array<{ pageNo: number; cleaned: string }> = [];
+
     for (let i = 0; i < rawPages.length; i += 1) {
       const pageNo = i + 1;
       const cleaned = normalizeExtractedText(rawPages[i] ?? "");
 
       if (cleaned.length >= MIN_TEXT_CHARS_FOR_NATIVE_PAGE) {
-        pages.push({
+        pages[i] = {
           pageNo,
           text: cleaned,
           extractionMethod: "text",
           ocrConfidence: null,
           needsReview: false,
-        });
-        continue;
+        };
+      } else {
+        lowTextPages.push({ pageNo, cleaned });
       }
+    }
 
-      if (ai.isAvailable()) {
-        const ocrPage = await runSinglePageOcrFallback(
+    if (lowTextPages.length > 0) {
+      if (!ai.isAvailable()) {
+        for (const lowPage of lowTextPages) {
+          pages[lowPage.pageNo - 1] = {
+            pageNo: lowPage.pageNo,
+            text: lowPage.cleaned,
+            extractionMethod: "text",
+            ocrConfidence: null,
+            needsReview: true,
+          };
+        }
+      } else {
+        // Send the full PDF buffer to OCR at most once per PDF rather than once per low-text page.
+        const firstLowPage = lowTextPages[0];
+        const ocrResult = await runSinglePageOcrFallback(
           buffer,
           "application/pdf",
-          pageNo,
+          firstLowPage.pageNo,
           ai,
           threshold,
-          cleaned
+          firstLowPage.cleaned
         );
-        pages.push(ocrPage);
-      } else {
-        pages.push({
-          pageNo,
-          text: cleaned,
-          extractionMethod: "text",
-          ocrConfidence: null,
-          needsReview: true,
-        });
+        const isMultiPageOcrFallback = lowTextPages.length > 1;
+
+        pages[firstLowPage.pageNo - 1] = {
+          ...ocrResult,
+          needsReview: isMultiPageOcrFallback ? true : ocrResult.needsReview,
+        };
+
+        for (let i = 1; i < lowTextPages.length; i += 1) {
+          const lowPage = lowTextPages[i];
+          pages[lowPage.pageNo - 1] = {
+            pageNo: lowPage.pageNo,
+            text: lowPage.cleaned,
+            extractionMethod: "ocr",
+            ocrConfidence: ocrResult.ocrConfidence,
+            needsReview: true,
+          };
+        }
       }
     }
 

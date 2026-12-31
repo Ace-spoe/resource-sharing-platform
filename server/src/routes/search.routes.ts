@@ -15,6 +15,7 @@ import {
 } from "../utils/validation";
 
 const MAX_QUERY_LENGTH = 200;
+const MAX_FILTER_LENGTH = 100;
 const DEFAULT_SEARCH_LIMIT = 20;
 const MAX_SEARCH_LIMIT = 50;
 
@@ -328,10 +329,25 @@ export function createSearchRouter(deps: SearchRouterDeps): Router {
         typeof req.query.course === "string" && req.query.course.trim()
           ? req.query.course.trim()
           : null;
+      if (course && course.length > MAX_FILTER_LENGTH) {
+        res.status(400).json({
+          success: false,
+          message: `Query parameter course must be at most ${MAX_FILTER_LENGTH} characters.`,
+        });
+        return;
+      }
+
       const department =
         typeof req.query.department === "string" && req.query.department.trim()
           ? req.query.department.trim()
           : null;
+      if (department && department.length > MAX_FILTER_LENGTH) {
+        res.status(400).json({
+          success: false,
+          message: `Query parameter department must be at most ${MAX_FILTER_LENGTH} characters.`,
+        });
+        return;
+      }
 
       const params = { query, course, department, limit };
       const rows = pageSearchFn

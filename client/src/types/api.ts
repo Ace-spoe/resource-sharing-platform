@@ -260,6 +260,7 @@ export interface InsightSourceRef {
   questionNumber?: string | null;
   excerpt: string;
   approved: boolean;
+  verificationStatus?: VerificationStatus;
 }
 
 export interface CourseTopicInsight {

@@ -9,6 +9,7 @@ import {
   checkAndConsumeAiQuota,
   getRemainingAiQuota,
   readAiCache,
+  refundAiQuota,
   writeAiCache,
 } from "./aiQuota";
 import { retrieveCourseChunks, type RetrievalMode } from "./retrieval";
@@ -223,18 +224,29 @@ export async function askCourse(
     remainingQuota = quota.remaining;
   }
 
-  const aiResult = await ai.answerWithCitations({
-    question: sanitizeTextForAi(input.question),
-    courseCode: course.code,
-    courseTitle: course.title,
-    chunks: indexedChunks.map(({ index, resourceId, title, pageNo, text }) => ({
-      index,
-      resourceId,
-      title,
-      pageNo,
-      text,
-    })),
-  });
+  let aiResult;
+  try {
+    aiResult = await ai.answerWithCitations({
+      question: sanitizeTextForAi(input.question),
+      courseCode: course.code,
+      courseTitle: course.title,
+      chunks: indexedChunks.map(({ index, resourceId, title, pageNo, text }) => ({
+        index,
+        resourceId,
+        title,
+        pageNo,
+        text,
+      })),
+    });
+  } catch (error) {
+    if (input.userId) {
+      await refundAiQuota(prisma, {
+        userId: input.userId,
+        feature: "ask",
+      }).catch(() => undefined);
+    }
+    throw error;
+  }
 
   const chunkByIndex = new Map(indexedChunks.map((chunk) => [chunk.index, chunk]));
   const validIndices = Array.from(
@@ -247,6 +259,19 @@ export async function askCourse(
 
   const trimmedAnswer = aiResult.answer.trim();
   if (aiResult.refused || validIndices.length === 0 || !trimmedAnswer) {
+    if (input.userId) {
+      try {
+        await refundAiQuota(prisma, {
+          userId: input.userId,
+          feature: "ask",
+        });
+        if (remainingQuota !== undefined) {
+          remainingQuota = Math.min(dailyLimit, remainingQuota + 1);
+        }
+      } catch {
+        // Best-effort refund; do not mask refusal response.
+      }
+    }
     return {
       answer: REFUSAL_MESSAGE,
       refused: true,

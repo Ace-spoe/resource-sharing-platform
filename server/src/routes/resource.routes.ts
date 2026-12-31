@@ -1052,6 +1052,49 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         include: RESOURCE_INCLUDE,
       });
 
+      const canBumpCourse =
+        typeof (prisma as { course?: { update?: unknown } }).course?.update ===
+        "function";
+      if (canBumpCourse) {
+        try {
+          await prisma.course.update({
+            where: { id: existing.courseId },
+            data: { aiContentVersion: { increment: 1 } },
+          });
+        } catch (bumpError) {
+          console.error(
+            "Failed to bump course aiContentVersion on update",
+            existing.courseId,
+            bumpError
+          );
+        }
+      }
+
+      const becamePastExam =
+        existing.resourceType !== "past_exam" &&
+        updated.resourceType === "past_exam";
+      if (becamePastExam && updated.verificationStatus !== "taken_down") {
+        const canEnqueue =
+          typeof (prisma as { job?: { create?: unknown } }).job?.create ===
+          "function";
+        if (canEnqueue) {
+          try {
+            await enqueueJob(prisma, {
+              type: "extract_topics",
+              resourceId: updated.id,
+              courseId: updated.courseId,
+              idempotencyKey: `extract_topics:${updated.id}:${existing.contentHash ?? "v1"}`,
+            });
+          } catch (enqueueError) {
+            console.error(
+              "Failed to enqueue extract_topics job for resource",
+              updated.id,
+              enqueueError
+            );
+          }
+        }
+      }
+
       res.json({
         success: true,
         message: "Resource updated successfully!",

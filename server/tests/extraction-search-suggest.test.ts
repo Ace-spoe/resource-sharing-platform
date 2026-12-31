@@ -20,7 +20,10 @@ import {
   createSearchRouter,
   type PageSearchRow,
 } from "../src/routes/search.routes";
-import { ingestResourceById } from "../src/services/ingestion";
+import {
+  embedResourceChunks,
+  ingestResourceById,
+} from "../src/services/ingestion";
 import { createSmartUploadRouter } from "../src/services/smartUpload";
 import { extractPagesFromFile } from "../src/services/textExtraction";
 
@@ -473,6 +476,39 @@ function createFakeDb(options: { hasVectorColumn?: boolean } = {}) {
         }
         return { count };
       },
+      findMany: async ({
+        where,
+      }: {
+        where?: { resourceId?: string };
+      }) => {
+        const result: ChunkRow[] = [];
+        for (const row of chunks.values()) {
+          if (where?.resourceId && row.resourceId !== where.resourceId) {
+            continue;
+          }
+          result.push({ ...row });
+        }
+        result.sort((a, b) => {
+          if (a.pageNo !== b.pageNo) return a.pageNo - b.pageNo;
+          return a.chunkIndex - b.chunkIndex;
+        });
+        return result;
+      },
+      update: async ({
+        where,
+        data,
+      }: {
+        where: { id: string };
+        data: Partial<ChunkRow>;
+      }) => {
+        for (const row of chunks.values()) {
+          if (row.id === where.id) {
+            Object.assign(row, data);
+            return { ...row };
+          }
+        }
+        throw new Error(`Chunk ${where.id} not found`);
+      },
     },
     job: {
       findUnique: async ({
@@ -536,16 +572,26 @@ function createFakeDb(options: { hasVectorColumn?: boolean } = {}) {
           userId: string;
           day: string;
           feature: string;
-          count: { lt: number };
+          count: { lt: number } | { gt: number };
         };
-        data: { count: { increment: number } };
+        data: { count: { increment: number } | { decrement: number } };
       }) => {
         const key = usageKey(where.userId, where.day, where.feature);
         const existing = aiUsage.get(key);
-        if (!existing || existing.count >= where.count.lt) {
+        if (!existing) {
           return { count: 0 };
         }
-        existing.count += data.count.increment;
+        if ("lt" in where.count && existing.count >= where.count.lt) {
+          return { count: 0 };
+        }
+        if ("gt" in where.count && existing.count <= where.count.gt) {
+          return { count: 0 };
+        }
+        if ("increment" in data.count) {
+          existing.count += data.count.increment;
+        } else {
+          existing.count -= data.count.decrement;
+        }
         return { count: 1 };
       },
       findUnique: async ({
@@ -606,15 +652,12 @@ async function withServer(
 }
 
 describe("textExtraction", () => {
-  it("extracts native PDF pages without OCR and falls back to OCR only on low-text pages", async () => {
+  it("extracts native PDF pages without OCR and runs at most one OCR call for multiple low-text pages", async () => {
     const ocrCalls: number[] = [];
     const ai = createFakeAi({
       ocr: async ({ pageNo }) => {
         ocrCalls.push(pageNo);
-        if (pageNo === 2) {
-          return { text: "Scanned diagram labels on page two.", confidence: 0.91 };
-        }
-        return { text: "Blurry handwritten proof.", confidence: 0.42 };
+        return { text: "Combined scanned diagram labels and proof.", confidence: 0.91 };
       },
     });
 
@@ -632,19 +675,82 @@ describe("textExtraction", () => {
     });
 
     assert.equal(pages.length, 3);
-    assert.deepEqual(ocrCalls, [2, 3]);
+    assert.deepEqual(ocrCalls, [2]);
 
     assert.equal(pages[0].extractionMethod, "text");
     assert.equal(pages[0].ocrConfidence, null);
     assert.equal(pages[0].needsReview, false);
 
     assert.equal(pages[1].extractionMethod, "ocr");
+    assert.equal(pages[1].text, "Combined scanned diagram labels and proof.");
     assert.equal(pages[1].ocrConfidence, 0.91);
-    assert.equal(pages[1].needsReview, false);
+    assert.equal(pages[1].needsReview, true);
 
     assert.equal(pages[2].extractionMethod, "ocr");
-    assert.equal(pages[2].ocrConfidence, 0.42);
+    assert.equal(pages[2].text, "");
+    assert.equal(pages[2].ocrConfidence, 0.91);
     assert.equal(pages[2].needsReview, true);
+  });
+
+  it("triggers only 1 OCR request for a 5-page scanned PDF and marks all low-text pages needsReview", async () => {
+    const ocrCalls: number[] = [];
+    const ai = createFakeAi({
+      ocr: async ({ pageNo }) => {
+        ocrCalls.push(pageNo);
+        return {
+          text: "Full combined OCR output across scanned pages.",
+          confidence: 0.95,
+        };
+      },
+    });
+
+    const pages = await extractPagesFromFile({
+      buffer: Buffer.from("%PDF-5-page-scan"),
+      mimeType: "application/pdf",
+      originalFilename: "scanned-5-pages.pdf",
+      ai,
+      ocrConfidenceThreshold: 0.7,
+      pdfTextExtractor: async () => ["", "  ", "p3", "", ""],
+    });
+
+    assert.equal(pages.length, 5);
+    assert.equal(ocrCalls.length, 1);
+    assert.deepEqual(ocrCalls, [1]);
+    assert.equal(pages[0].text, "Full combined OCR output across scanned pages.");
+    assert.equal(pages[2].text, "p3");
+    for (const page of pages) {
+      assert.equal(page.extractionMethod, "ocr");
+      assert.equal(page.ocrConfidence, 0.95);
+      assert.equal(page.needsReview, true);
+    }
+  });
+
+  it("keeps needsReview false for a single low-text PDF page when OCR confidence meets threshold", async () => {
+    const ocrCalls: number[] = [];
+    const ai = createFakeAi({
+      ocr: async ({ pageNo }) => {
+        ocrCalls.push(pageNo);
+        return { text: "Clean single scanned page text.", confidence: 0.9 };
+      },
+    });
+
+    const pages = await extractPagesFromFile({
+      buffer: Buffer.from("%PDF-single-scan"),
+      mimeType: "application/pdf",
+      originalFilename: "mixed.pdf",
+      ai,
+      ocrConfidenceThreshold: 0.7,
+      pdfTextExtractor: async () => [
+        "Binary search trees maintain left < root < right ordering across all nodes in the tree.",
+        "",
+      ],
+    });
+
+    assert.deepEqual(ocrCalls, [2]);
+    assert.equal(pages[0].needsReview, false);
+    assert.equal(pages[1].extractionMethod, "ocr");
+    assert.equal(pages[1].text, "Clean single scanned page text.");
+    assert.equal(pages[1].needsReview, false);
   });
 
   it("handles extractor failures, image OCR fallback when AI disabled, and unsupported formats", async () => {
@@ -830,6 +936,82 @@ describe("ingestion", () => {
     assert.ok(failedResource?.ingestionError);
     assert.ok((failedResource?.ingestionError?.length ?? 0) <= 1003);
   });
+
+  it("does not bump Course.aiContentVersion when unsupported files return no pages", async () => {
+    const db = createFakeDb({ hasVectorColumn: false });
+    const res = db.resources.get(ID.resNotes)!;
+    res.mimeType =
+      "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    res.originalFilename = "slides.pptx";
+    const versionBefore = db.courses.get(ID.courseMath)!.aiContentVersion;
+
+    const result = await ingestResourceById(
+      {
+        prisma: db.prisma,
+        ai: createFakeAi(),
+        fetchFile: async () => Buffer.from("pptx-bytes"),
+      },
+      ID.resNotes
+    );
+
+    assert.equal(result.status, "completed");
+    assert.equal(result.pageCount, 0);
+    assert.equal(db.courses.get(ID.courseMath)?.aiContentVersion, versionBefore);
+  });
+
+  it("embeds existing resource chunks via embedResourceChunks, updates vector column, skips taken_down, and bumps aiContentVersion", async () => {
+    const db = createFakeDb({ hasVectorColumn: true });
+    // First ingest with AI disabled so chunks exist with empty embeddings.
+    await ingestResourceById(
+      {
+        prisma: db.prisma,
+        ai: createDisabledAiAdapter(),
+        fetchFile: async () => Buffer.from("%PDF-exam"),
+        pdfTextExtractor: async () => [
+          "Page one covers red-black trees, rotations, invariants, and logarithmic lookup time.",
+          "Page two covers dynamic programming memoization, optimal substructure, and overlapping subproblems.",
+        ],
+      },
+      ID.resExam
+    );
+    assert.equal(db.chunks.size, 2);
+    for (const chunk of db.chunks.values()) {
+      assert.equal(chunk.embeddingFloats.length, 0);
+    }
+    const versionBeforeEmbed = db.courses.get(ID.courseCs)!.aiContentVersion;
+
+    // Seed a chunk for taken_down resource to ensure it is skipped.
+    db.chunks.set("down-chunk", {
+      id: "chunk-down",
+      resourceId: ID.resTakenDown,
+      courseId: ID.courseCs,
+      pageNo: 1,
+      chunkIndex: 0,
+      text: "Taken down text",
+      embeddingFloats: [],
+    });
+
+    const skipped = await embedResourceChunks(
+      { prisma: db.prisma, ai: createFakeAi() },
+      ID.resTakenDown
+    );
+    assert.deepEqual(skipped, { embeddedCount: 0 });
+    assert.equal(db.courses.get(ID.courseCs)?.aiContentVersion, versionBeforeEmbed);
+
+    const embedded = await embedResourceChunks(
+      { prisma: db.prisma, ai: createFakeAi() },
+      ID.resExam
+    );
+    assert.deepEqual(embedded, { embeddedCount: 2 });
+    assert.equal(db.courses.get(ID.courseCs)?.aiContentVersion, versionBeforeEmbed + 1);
+    assert.equal(db.executeRawCalls.length, 2);
+
+    for (const chunk of db.chunks.values()) {
+      if (chunk.resourceId === ID.resExam) {
+        assert.equal(chunk.embeddingFloats.length, 768);
+      }
+    }
+  });
 });
 
 describe("GET /api/search", () => {
@@ -976,13 +1158,19 @@ describe("GET /api/search", () => {
 });
 
 describe("POST /api/resources/suggest", () => {
-  function buildPdfForm(filename = "CS201_midterm.pdf"): FormData {
+  function buildPdfForm(
+    filename = "CS201_midterm.pdf",
+    noPiiConfirmed: string | null = "true"
+  ): FormData {
     const form = new FormData();
     form.append(
       "file",
       new Blob(["%PDF-1.4 fake"], { type: "application/pdf" }),
       filename
     );
+    if (noPiiConfirmed !== null) {
+      form.append("noPiiConfirmed", noPiiConfirmed);
+    }
     return form;
   }
 
@@ -1045,6 +1233,33 @@ describe("POST /api/resources/suggest", () => {
           },
         });
         assert.equal(noFile.status, 400);
+
+        // 400 missing or false noPiiConfirmed
+        const missingConsent = await fetch(`${baseUrl}/api/resources/suggest`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${makeToken(ID.userVerified)}`,
+          },
+          body: buildPdfForm("CS201_midterm.pdf", null),
+        });
+        assert.equal(missingConsent.status, 400);
+        const missingConsentBody = (await missingConsent.json()) as {
+          success: boolean;
+          message: string;
+        };
+        assert.equal(
+          missingConsentBody.message,
+          "Please confirm the file contains no personal data before using smart suggestions."
+        );
+
+        const falseConsent = await fetch(`${baseUrl}/api/resources/suggest`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${makeToken(ID.userVerified)}`,
+          },
+          body: buildPdfForm("CS201_midterm.pdf", "false"),
+        });
+        assert.equal(falseConsent.status, 400);
 
         // 200 valid suggestion, PII scrubbed, tags capped to 5
         const ok = await fetch(`${baseUrl}/api/resources/suggest`, {
@@ -1124,7 +1339,7 @@ describe("POST /api/resources/suggest", () => {
       }
     );
 
-    // Hallucinated courseId is dropped, AI error falls back gracefully, and rate limit enforces 429.
+    // Hallucinated courseId is dropped, AI errors/empty fallbacks refund quota, and rate limit enforces 429.
     const db2 = createFakeDb();
     let callNum = 0;
     await withServer(
@@ -1139,6 +1354,9 @@ describe("POST /api/resources/suggest", () => {
                 if (callNum === 2) {
                   throw new Error("Upstream AI timeout");
                 }
+                if (callNum === 3) {
+                  return { tags: [] };
+                }
                 return {
                   title: "Mystery Exam",
                   courseId: "99999999-9999-4999-8999-999999999999",
@@ -1147,7 +1365,8 @@ describe("POST /api/resources/suggest", () => {
               },
             }),
             jwtSecret: TEST_SECRET,
-            rateLimitMax: 2,
+            dailyLimit: 5,
+            rateLimitMax: 3,
             rateLimitWindowMs: 60_000,
             pdfTextExtractor: async () => ["Sample text for suggest test."],
           })
@@ -1161,11 +1380,17 @@ describe("POST /api/resources/suggest", () => {
         });
         assert.equal(first.status, 200);
         const firstBody = (await first.json()) as {
-          data: { suggested: boolean; courseId: string | null; courseCode: string | null };
+          data: {
+            suggested: boolean;
+            courseId: string | null;
+            courseCode: string | null;
+            remainingQuota: number;
+          };
         };
         assert.equal(firstBody.data.suggested, true);
         assert.equal(firstBody.data.courseId, null);
         assert.equal(firstBody.data.courseCode, null);
+        assert.equal(firstBody.data.remainingQuota, 4);
 
         const second = await fetch(`${baseUrl}/api/resources/suggest`, {
           method: "POST",
@@ -1174,10 +1399,35 @@ describe("POST /api/resources/suggest", () => {
         });
         assert.equal(second.status, 200);
         const secondBody = (await second.json()) as {
-          data: { suggested: boolean; fallbackReason: string };
+          data: {
+            suggested: boolean;
+            fallbackReason: string;
+            remainingQuota: number;
+          };
         };
         assert.equal(secondBody.data.suggested, false);
         assert.equal(secondBody.data.fallbackReason, "ai_error");
+        assert.equal(secondBody.data.remainingQuota, 4);
+
+        const third = await fetch(`${baseUrl}/api/resources/suggest`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${makeToken(ID.userVerified)}` },
+          body: buildPdfForm(),
+        });
+        assert.equal(third.status, 200);
+        const thirdBody = (await third.json()) as {
+          data: {
+            suggested: boolean;
+            fallbackReason: string;
+            remainingQuota: number;
+          };
+        };
+        assert.equal(thirdBody.data.suggested, false);
+        assert.equal(thirdBody.data.fallbackReason, "ai_error");
+        assert.equal(thirdBody.data.remainingQuota, 4);
+
+        // Verify stored aiUsage count reflects only the 1 successful call.
+        assert.equal(Array.from(db2.aiUsage.values())[0]?.count, 1);
 
         const limited = await fetch(`${baseUrl}/api/resources/suggest`, {
           method: "POST",

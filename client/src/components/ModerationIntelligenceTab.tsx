@@ -175,7 +175,7 @@ export function ModerationIntelligenceTab({
         body: JSON.stringify({
           text: corrected,
           needsReview: false,
-          ...(note ? { reviewNote: note } : {}),
+          reviewNote: note ? note : null,
         }),
       });
       setOcrPages((prev) => prev.filter((item) => item.id !== page.id));
@@ -222,7 +222,7 @@ export function ModerationIntelligenceTab({
         text:
           err instanceof Error
             ? err.message
-            : "Could not update topic approval status.",
+            : "Could not update topic review status.",
       });
     } finally {
       setBusyKey(null);
@@ -313,7 +313,7 @@ export function ModerationIntelligenceTab({
         text:
           err instanceof Error
             ? err.message
-            : "Could not update question approval status.",
+            : "Could not update question review status.",
       });
     } finally {
       setBusyKey(null);

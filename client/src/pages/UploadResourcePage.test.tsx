@@ -248,7 +248,80 @@ describe("UploadResourcePage", () => {
     expect(formData.get("courseId")).toBe("course-csc204");
     expect(formData.get("title")).toBe("Operating Systems Final Exam");
     expect(formData.get("tags")).toBe("threads,scheduling");
+    expect(formData.get("noPiiConfirmed")).toBe("true");
     expect(formData.get("file")).toBeInstanceOf(File);
+  });
+
+  it("blocks suggest until privacy checkbox is checked and sends noPiiConfirmed=true once checked", async () => {
+    const user = userEvent.setup({ delay: null });
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (url.endsWith("/api/users/me")) {
+          return jsonResponse({ success: true, data: verifiedUser });
+        }
+        if (url.endsWith("/api/courses")) {
+          return jsonResponse({ success: true, data: courses });
+        }
+        if (url.endsWith("/api/resources/suggest") && init?.method === "POST") {
+          return jsonResponse({
+            success: true,
+            data: {
+              suggested: true,
+              title: "Suggested Midterm",
+              tags: [],
+            },
+          });
+        }
+        return jsonResponse({ success: false, message: "Unexpected call" }, 404);
+      });
+
+    renderUploadPage("/upload", "jwt-verified");
+
+    const fileInput = (await screen.findByLabelText(
+      /resource file/i
+    )) as HTMLInputElement;
+    await user.upload(
+      fileInput,
+      new File(["%PDF-1.4 mock"], "midterm.pdf", { type: "application/pdf" })
+    );
+
+    await user.click(
+      screen.getByRole("button", { name: /suggest details from file/i })
+    );
+
+    expect(
+      await screen.findByText(
+        /confirm that this file contains no personal data before requesting suggestions/i
+      )
+    ).toBeInTheDocument();
+    expect(
+      fetchSpy.mock.calls.some(([url]) =>
+        String(url).endsWith("/api/resources/suggest")
+      )
+    ).toBe(false);
+
+    await user.click(
+      screen.getByLabelText(/i confirm this file contains no personal data/i)
+    );
+    await user.click(
+      screen.getByRole("button", { name: /suggest details from file/i })
+    );
+
+    expect(
+      await screen.findByText(/suggested from file — review before uploading/i)
+    ).toBeInTheDocument();
+
+    const suggestCall = fetchSpy.mock.calls.find(([url]) =>
+      String(url).endsWith("/api/resources/suggest")
+    );
+    expect(suggestCall).toBeDefined();
+    expect(suggestCall?.[1]?.body).toBeInstanceOf(FormData);
+    expect((suggestCall?.[1]?.body as FormData).get("noPiiConfirmed")).toBe(
+      "true"
+    );
   });
 
   it("shows a clean error banner without a broken link when 409 has no existingResource", async () => {

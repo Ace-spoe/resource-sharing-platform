@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.ts";
+import type {
+  Prisma,
+  PrismaClient,
+  VerificationStatus,
+} from "../../generated/prisma/client.ts";
 import { sanitizeTextForAi, type AiAdapter } from "../adapters/ai";
 import { readAiCache, writeAiCache } from "./aiQuota";
 import { normalizeQuestionKey, slugifyTopic } from "../utils/validation";
@@ -15,6 +19,7 @@ export interface InsightSourceRef {
   questionNumber?: string | null;
   excerpt: string;
   approved: boolean;
+  verificationStatus: VerificationStatus;
 }
 
 export interface CourseTopicInsight {
@@ -309,7 +314,7 @@ export async function getCourseInsights(
       continue;
     }
 
-    const year = question.academicYear ?? question.resource.academicYear ?? null;
+    const year = question.resource.academicYear ?? question.academicYear ?? null;
     if (year && year.trim()) {
       yearsSet.add(year.trim());
     }
@@ -345,6 +350,7 @@ export async function getCourseInsights(
       questionNumber: question.questionNumber ?? null,
       excerpt: makeExcerpt(question.text),
       approved: Boolean(question.approved),
+      verificationStatus: question.resource.verificationStatus,
     });
   }
 

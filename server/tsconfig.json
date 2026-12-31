@@ -16,6 +16,6 @@
     "rootDir": ".",
     "types": ["node"]
   },
-  "include": ["src/**/*.ts", "prisma/**/*.ts", "tests/**/*.ts", "generated/**/*.ts"],
+  "include": ["src/**/*.ts", "prisma/**/*.ts", "tests/**/*.ts", "eval/**/*.ts", "generated/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

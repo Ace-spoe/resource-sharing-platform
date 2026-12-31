@@ -12,6 +12,7 @@ import type { PrismaClient } from "../db/prisma";
 import { createAuthMiddleware } from "../middleware/auth.middleware";
 import { createRequireVerified } from "../middleware/requireVerified";
 import upload from "../middleware/upload";
+import { enqueueJob } from "../services/jobQueue";
 import type { AuthUser } from "../types/express";
 import { formatResource } from "../utils/archive";
 import { parseTags } from "../utils/parseTags";
@@ -468,6 +469,45 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
           throw createError;
         }
 
+        if (newResource.verificationStatus !== "taken_down") {
+          const canEnqueue =
+            typeof (prisma as { job?: { create?: unknown } }).job?.create ===
+            "function";
+          if (canEnqueue) {
+            try {
+              await enqueueJob(prisma, {
+                type: "ingest_resource",
+                resourceId: newResource.id,
+                courseId: newResource.courseId,
+                idempotencyKey: `ingest_resource:${newResource.id}:${contentHash}`,
+              });
+            } catch (enqueueError) {
+              console.error(
+                "Failed to enqueue ingestion job for resource",
+                newResource.id,
+                enqueueError
+              );
+            }
+          }
+          const canBumpCourse =
+            typeof (prisma as { course?: { update?: unknown } }).course
+              ?.update === "function";
+          if (canBumpCourse) {
+            try {
+              await prisma.course.update({
+                where: { id: newResource.courseId },
+                data: { aiContentVersion: { increment: 1 } },
+              });
+            } catch (bumpError) {
+              console.error(
+                "Failed to bump course aiContentVersion",
+                newResource.courseId,
+                bumpError
+              );
+            }
+          }
+        }
+
         res.status(201).json({
           success: true,
           message: "Resource added successfully!",
@@ -777,10 +817,27 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         }
       }
 
+      let lowConfidencePages: number[] = [];
+      const canQueryPages =
+        typeof (prisma as { resourcePage?: { findMany?: unknown } })
+          .resourcePage?.findMany === "function";
+      if (canQueryPages) {
+        const flaggedPages = await prisma.resourcePage.findMany({
+          where: { resourceId: resource.id, needsReview: true },
+          select: { pageNo: true },
+          orderBy: { pageNo: "asc" },
+        });
+        lowConfidencePages = flaggedPages.map((p) => p.pageNo);
+      }
+
       res.json({
         success: true,
         message: "Resource found",
-        data: formatResource(resource),
+        data: {
+          ...formatResource(resource),
+          needsOcrReview: lowConfidencePages.length > 0,
+          lowConfidencePages,
+        },
       });
     } catch (error) {
       next(error);
@@ -995,6 +1052,49 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         include: RESOURCE_INCLUDE,
       });
 
+      const canBumpCourse =
+        typeof (prisma as { course?: { update?: unknown } }).course?.update ===
+        "function";
+      if (canBumpCourse) {
+        try {
+          await prisma.course.update({
+            where: { id: existing.courseId },
+            data: { aiContentVersion: { increment: 1 } },
+          });
+        } catch (bumpError) {
+          console.error(
+            "Failed to bump course aiContentVersion on update",
+            existing.courseId,
+            bumpError
+          );
+        }
+      }
+
+      const becamePastExam =
+        existing.resourceType !== "past_exam" &&
+        updated.resourceType === "past_exam";
+      if (becamePastExam && updated.verificationStatus !== "taken_down") {
+        const canEnqueue =
+          typeof (prisma as { job?: { create?: unknown } }).job?.create ===
+          "function";
+        if (canEnqueue) {
+          try {
+            await enqueueJob(prisma, {
+              type: "extract_topics",
+              resourceId: updated.id,
+              courseId: updated.courseId,
+              idempotencyKey: `extract_topics:${updated.id}:${existing.contentHash ?? "v1"}`,
+            });
+          } catch (enqueueError) {
+            console.error(
+              "Failed to enqueue extract_topics job for resource",
+              updated.id,
+              enqueueError
+            );
+          }
+        }
+      }
+
       res.json({
         success: true,
         message: "Resource updated successfully!",
@@ -1037,6 +1137,24 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
 
       await prisma.resource.delete({ where: { id } });
       await destroyFile(resource.publicId);
+
+      const canBumpCourse =
+        typeof (prisma as { course?: { update?: unknown } }).course?.update ===
+        "function";
+      if (canBumpCourse) {
+        try {
+          await prisma.course.update({
+            where: { id: resource.courseId },
+            data: { aiContentVersion: { increment: 1 } },
+          });
+        } catch (bumpError) {
+          console.error(
+            "Failed to bump course aiContentVersion on delete",
+            resource.courseId,
+            bumpError
+          );
+        }
+      }
 
       res.status(204).send();
     } catch (error) {

@@ -1,4 +1,4 @@
-import { ArrowRight, FileText, UploadCloud, X } from "lucide-react";
+import { ArrowRight, FileText, ScanText, UploadCloud, X } from "lucide-react";
 import {
   useEffect,
   useId,
@@ -24,6 +24,7 @@ import type {
   ApiEnvelope,
   Course,
   ExamType,
+  ResourceSuggestData,
   ResourceType,
   Semester,
   StudyResource,
@@ -125,6 +126,7 @@ export function UploadResourcePage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const fileInputId = useId();
+  const privacyInputId = useId();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const initialCourseId = searchParams.get("courseId") ?? "";
@@ -164,6 +166,13 @@ export function UploadResourcePage() {
   const [duplicate, setDuplicate] = useState<DuplicateResourceInfo | null>(
     null
   );
+  const [suggesting, setSuggesting] = useState(false);
+  const [suggestNotice, setSuggestNotice] = useState<{
+    tone: "info" | "success";
+    message: string;
+  } | null>(null);
+  const [privacyConfirmed, setPrivacyConfirmed] = useState(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!user || !isVerified) {
@@ -208,6 +217,7 @@ export function UploadResourcePage() {
   const selectFile = (candidate: File | null) => {
     setDuplicate(null);
     setError(null);
+    setSuggestNotice(null);
 
     if (!candidate) {
       setFile(null);
@@ -231,6 +241,90 @@ export function UploadResourcePage() {
 
     setFile(candidate);
     setFileError(null);
+  };
+
+  const handleSuggestFromFile = async () => {
+    if (!file || suggesting) return;
+
+    if (!privacyConfirmed) {
+      setPrivacyError(
+        "Confirm that this file contains no personal data before requesting suggestions."
+      );
+      setSuggestNotice({
+        tone: "info",
+        message:
+          "Check the privacy confirmation checkbox below before sending this file for suggestions.",
+      });
+      return;
+    }
+
+    setPrivacyError(null);
+    setSuggesting(true);
+    setSuggestNotice(null);
+
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("noPiiConfirmed", "true");
+
+    try {
+      const res = await apiClient<
+        ApiEnvelope<ResourceSuggestData> | ResourceSuggestData
+      >("/resources/suggest", {
+        method: "POST",
+        body: formData,
+      });
+      const payload =
+        "data" in res && res.data ? res.data : (res as ResourceSuggestData);
+
+      if (payload?.suggested) {
+        if (payload.title?.trim()) {
+          setTitle(payload.title.trim());
+        }
+        if (payload.courseId) {
+          setCourseId(payload.courseId);
+        }
+        if (payload.academicYear?.trim()) {
+          setAcademicYear(payload.academicYear.trim());
+        }
+        if (payload.semester && VALID_SEMESTERS.has(payload.semester)) {
+          setSemester(payload.semester);
+        }
+        if (
+          payload.resourceType &&
+          VALID_RESOURCE_TYPES.has(payload.resourceType)
+        ) {
+          setResourceType(payload.resourceType);
+        }
+        if (payload.examType && VALID_EXAM_TYPES.has(payload.examType)) {
+          setExamType(payload.examType);
+        }
+        if (Array.isArray(payload.tags) && payload.tags.length > 0) {
+          setTagsText(payload.tags.slice(0, 5).join(", "));
+        }
+        setError(null);
+        setSuggestNotice({
+          tone: "info",
+          message: "Suggested from file — review before uploading.",
+        });
+      } else {
+        const reason = payload?.fallbackReason;
+        const message =
+          reason === "quota_exceeded"
+            ? "Suggestion quota reached. Fill in the details manually to continue uploading."
+            : reason === "ai_unavailable"
+              ? "Automatic suggestions are unavailable right now. Fill in the details manually to continue uploading."
+              : "Could not suggest details from this file. Fill in the details manually to continue uploading.";
+        setSuggestNotice({ tone: "info", message });
+      }
+    } catch {
+      setSuggestNotice({
+        tone: "info",
+        message:
+          "Could not suggest details from this file. Fill in the details manually to continue uploading.",
+      });
+    } finally {
+      setSuggesting(false);
+    }
   };
 
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -260,6 +354,13 @@ export function UploadResourcePage() {
 
     if (!file) {
       setFileError("Attach a Study Resource file before uploading.");
+      return;
+    }
+
+    if (!privacyConfirmed) {
+      setPrivacyError(
+        "Confirm that this file contains no personal data before uploading."
+      );
       return;
     }
 
@@ -297,6 +398,7 @@ export function UploadResourcePage() {
     formData.append("courseId", courseId);
     formData.append("resourceType", resourceType);
     formData.append("title", trimmedTitle);
+    formData.append("noPiiConfirmed", "true");
 
     if (description.trim()) {
       formData.append("description", description.trim());
@@ -517,40 +619,65 @@ export function UploadResourcePage() {
               />
 
               {file ? (
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-accent">
-                      <FileText className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-border bg-surface text-accent">
+                        <FileText className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium text-ink">
+                          {file.name}
+                        </p>
+                        <p className="font-mono text-xs text-ink-muted tabular-nums">
+                          {formatFileSize(file.size)}
+                        </p>
+                      </div>
                     </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium text-ink">
-                        {file.name}
-                      </p>
-                      <p className="font-mono text-xs text-ink-muted tabular-nums">
-                        {formatFileSize(file.size)}
-                      </p>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="min-h-11 rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle cursor-pointer sm:min-h-9"
+                      >
+                        Change
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectFile(null);
+                          if (fileInputRef.current) {
+                            fileInputRef.current.value = "";
+                          }
+                        }}
+                        aria-label="Remove selected file"
+                        className="flex h-11 w-11 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-ink cursor-pointer sm:h-9 sm:w-9"
+                      >
+                        <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                      </button>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                    <p className="text-xs text-ink-muted">
+                      Optional: pre-fill editable fields from this file.
+                    </p>
                     <button
                       type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="rounded-lg border border-border-strong bg-surface px-2.5 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle cursor-pointer"
+                      disabled={suggesting}
+                      onClick={() => void handleSuggestFromFile()}
+                      className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-60 cursor-pointer sm:min-h-9"
                     >
-                      Change
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectFile(null);
-                        if (fileInputRef.current) {
-                          fileInputRef.current.value = "";
-                        }
-                      }}
-                      aria-label="Remove selected file"
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-muted transition-colors hover:bg-surface hover:text-ink cursor-pointer"
-                    >
-                      <X className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+                      <ScanText
+                        className="h-3.5 w-3.5 shrink-0 text-accent"
+                        strokeWidth={1.6}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {suggesting
+                          ? "Reading file..."
+                          : "Suggest details from file"}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -574,6 +701,12 @@ export function UploadResourcePage() {
               )}
             </div>
           </FormField>
+
+          {suggestNotice ? (
+            <Banner tone={suggestNotice.tone} role="status">
+              <p>{suggestNotice.message}</p>
+            </Banner>
+          ) : null}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <SelectField
@@ -707,6 +840,53 @@ export function UploadResourcePage() {
               hint="Comma-separated, up to 5 tags."
               optional
             />
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={privacyInputId}
+              className={[
+                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border px-4 py-3 text-sm leading-relaxed text-ink transition-colors",
+                privacyError
+                  ? "border-danger bg-danger-soft/30"
+                  : "border-border bg-subtle/40 hover:bg-subtle",
+              ].join(" ")}
+            >
+              <input
+                id={privacyInputId}
+                type="checkbox"
+                checked={privacyConfirmed}
+                aria-invalid={Boolean(privacyError)}
+                aria-describedby={
+                  privacyError ? `${privacyInputId}-error` : undefined
+                }
+                onChange={(e) => {
+                  setPrivacyConfirmed(e.target.checked);
+                  if (e.target.checked) {
+                    setPrivacyError(null);
+                    setSuggestNotice((prev) =>
+                      prev?.message.includes("privacy confirmation checkbox")
+                        ? null
+                        : prev
+                    );
+                  }
+                }}
+                className="mt-0.5 h-4 w-4 shrink-0 rounded border-border-strong accent-accent cursor-pointer"
+              />
+              <span>
+                I confirm this file contains no personal data (names, emails, or
+                student IDs).
+              </span>
+            </label>
+            {privacyError ? (
+              <p
+                id={`${privacyInputId}-error`}
+                role="alert"
+                className="text-xs font-medium text-danger"
+              >
+                {privacyError}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-5">

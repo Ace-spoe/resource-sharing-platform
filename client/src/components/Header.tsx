@@ -1,52 +1,35 @@
-import { Menu, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { PanelLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { type RefObject } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { BrandMark } from "./BrandMark";
 
+export interface HeaderProps {
+  sidebarCollapsed?: boolean;
+  onToggleSidebar?: () => void;
+  mobileSidebarOpen?: boolean;
+  onOpenMobileSidebar?: () => void;
+  mobileMenuButtonRef?: RefObject<HTMLButtonElement | null>;
+}
+
 function navLinkClass({ isActive }: { isActive: boolean }): string {
   return [
-    "inline-flex items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 whitespace-nowrap",
+    "inline-flex min-h-9 items-center rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-150 whitespace-nowrap",
     isActive
       ? "bg-subtle text-ink"
       : "text-ink-secondary hover:bg-subtle hover:text-ink",
   ].join(" ");
 }
 
-function mobileNavLinkClass({ isActive }: { isActive: boolean }): string {
-  return [
-    "flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150",
-    isActive
-      ? "bg-subtle text-ink"
-      : "text-ink-secondary hover:bg-subtle hover:text-ink",
-  ].join(" ");
-}
-
-const Header = () => {
+const Header = ({
+  sidebarCollapsed = false,
+  onToggleSidebar,
+  mobileSidebarOpen = false,
+  onOpenMobileSidebar,
+  mobileMenuButtonRef,
+}: HeaderProps) => {
   const { user, loading, isVerified, isModerator, isAdmin, logout } = useAuth();
   const location = useLocation();
-  const [openPath, setOpenPath] = useState<string | null>(null);
-  const menuOpen = openPath === location.pathname;
-
-  const closeMenu = () => setOpenPath(null);
-  const toggleMenu = () =>
-    setOpenPath((prev) => (prev === location.pathname ? null : location.pathname));
-
-  // Close mobile menu on Escape
-  useEffect(() => {
-    if (!menuOpen) return;
-
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setOpenPath(null);
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [menuOpen]);
 
   const uploadTarget = isVerified
     ? "/upload"
@@ -56,11 +39,44 @@ const Header = () => {
 
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-6">
-        <div className="flex items-center gap-6 min-w-0">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          {onOpenMobileSidebar ? (
+            <button
+              ref={mobileMenuButtonRef}
+              type="button"
+              onClick={onOpenMobileSidebar}
+              aria-expanded={mobileSidebarOpen}
+              aria-controls="mobile-sidebar-drawer"
+              aria-label={mobileSidebarOpen ? "Close menu" : "Open menu"}
+              className="inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-ink transition-colors hover:bg-subtle lg:hidden"
+            >
+              <PanelLeft className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          ) : null}
+
+          {onToggleSidebar ? (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              aria-expanded={!sidebarCollapsed}
+              aria-controls="desktop-sidebar"
+              aria-label={
+                sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"
+              }
+              className="hidden h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border text-ink-secondary transition-colors hover:bg-subtle hover:text-ink lg:inline-flex"
+            >
+              {sidebarCollapsed ? (
+                <PanelLeftOpen className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
+              )}
+            </button>
+          ) : null}
+
           <Link
             to="/courses"
-            className="inline-flex items-center gap-2.5 rounded-lg py-1 text-ink transition-colors hover:text-accent shrink-0"
+            className="inline-flex shrink-0 items-center gap-2 rounded-lg py-1 text-ink transition-colors hover:text-accent"
           >
             <BrandMark className="h-6 w-6 shrink-0" />
             <span className="font-serif text-lg font-semibold tracking-tight">
@@ -68,7 +84,10 @@ const Header = () => {
             </span>
           </Link>
 
-          <nav aria-label="Primary" className="hidden items-center gap-1 md:flex">
+          <nav
+            aria-label="Primary"
+            className="ml-2 hidden items-center gap-1 md:flex"
+          >
             <NavLink to="/courses" className={navLinkClass}>
               Archive
             </NavLink>
@@ -131,93 +150,17 @@ const Header = () => {
           )}
         </div>
 
-        <button
-          type="button"
-          onClick={toggleMenu}
-          aria-expanded={menuOpen}
-          aria-controls="mobile-navigation"
-          aria-label={menuOpen ? "Close menu" : "Open menu"}
-          className="inline-flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border border-border text-ink transition-colors hover:bg-subtle md:hidden"
-        >
-          {menuOpen ? (
-            <X className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
-          ) : (
-            <Menu className="h-5 w-5" strokeWidth={1.6} aria-hidden="true" />
-          )}
-        </button>
-      </div>
-
-      {menuOpen ? (
-        <div
-          id="mobile-navigation"
-          className="border-t border-border bg-surface px-4 pb-4 pt-2 md:hidden"
-        >
-          <nav aria-label="Mobile" className="flex flex-col gap-1">
-            <NavLink to="/courses" className={mobileNavLinkClass}>
-              Archive
-            </NavLink>
-            <NavLink to="/search" className={mobileNavLinkClass}>
-              Search
-            </NavLink>
+        <div className="flex items-center gap-2 md:hidden">
+          {loading ? null : user ? null : (
             <Link
-              to={uploadTarget}
-              className={mobileNavLinkClass({
-                isActive: location.pathname === "/upload",
-              })}
-              aria-current={
-                location.pathname === "/upload" ? "page" : undefined
-              }
+              to="/login"
+              className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-ink-secondary transition-colors hover:text-ink whitespace-nowrap"
             >
-              Upload
+              Log in
             </Link>
-            {isModerator ? (
-              <NavLink to="/moderation" className={mobileNavLinkClass}>
-                Moderation
-              </NavLink>
-            ) : null}
-            {isAdmin ? (
-              <NavLink to="/admin" className={mobileNavLinkClass}>
-                Admin
-              </NavLink>
-            ) : null}
-          </nav>
-
-          <div className="mt-3 border-t border-border pt-3">
-            {loading ? null : user ? (
-              <div className="flex flex-col gap-2">
-                <p className="truncate px-3 text-sm text-ink-secondary">
-                  Signed in as {user.name ?? user.email}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    closeMenu();
-                    logout();
-                  }}
-                  className="flex min-h-11 w-full cursor-pointer items-center justify-center rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
-                >
-                  Log out
-                </button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2">
-                <Link
-                  to="/login"
-                  className="flex min-h-11 items-center justify-center rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-ink transition-colors hover:bg-subtle"
-                >
-                  Log in
-                </Link>
-                <Link
-                  to="/signup"
-                  className="flex min-h-11 items-center justify-center rounded-lg bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover"
-                >
-                  Sign up
-                </Link>
-              </div>
-            )}
-          </div>
+          )}
         </div>
-      ) : null}
+      </div>
     </header>
   );
 };

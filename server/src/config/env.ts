@@ -36,6 +36,13 @@ export interface EnvConfig {
   brevoSenderEmail: string | undefined;
   brevoSenderName: string | undefined;
   studentEmailDomains: string[];
+  geminiApiKey: string | undefined;
+  geminiModel: string;
+  geminiEmbeddingModel: string;
+  aiDailyLimitPerUser: number;
+  aiOcrConfidenceThreshold: number;
+  jobWorkerEnabled: boolean;
+  jobPollIntervalMs: number;
 }
 
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
@@ -76,6 +83,29 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     .map((domain) => domain.trim().toLowerCase())
     .filter(Boolean);
 
+  const parsedDailyLimit = Number(source.AI_DAILY_LIMIT_PER_USER || 20);
+  const aiDailyLimitPerUser =
+    Number.isInteger(parsedDailyLimit) && parsedDailyLimit > 0
+      ? parsedDailyLimit
+      : 20;
+
+  const parsedOcrThreshold = Number(source.AI_OCR_CONFIDENCE_THRESHOLD || 0.7);
+  const aiOcrConfidenceThreshold =
+    Number.isFinite(parsedOcrThreshold) &&
+    parsedOcrThreshold >= 0 &&
+    parsedOcrThreshold <= 1
+      ? parsedOcrThreshold
+      : 0.7;
+
+  const jobWorkerEnabled =
+    (source.JOB_WORKER_ENABLED ?? "true").trim().toLowerCase() !== "false";
+
+  const parsedPollMs = Number(source.JOB_POLL_INTERVAL_MS || 5000);
+  const jobPollIntervalMs =
+    Number.isInteger(parsedPollMs) && parsedPollMs >= 1000
+      ? parsedPollMs
+      : 5000;
+
   return {
     nodeEnv,
     isTest,
@@ -99,6 +129,14 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): EnvConfig {
     brevoSenderEmail: source.BREVO_SENDER_EMAIL,
     brevoSenderName: source.BREVO_SENDER_NAME,
     studentEmailDomains,
+    geminiApiKey: source.GEMINI_API_KEY?.trim() || undefined,
+    geminiModel: source.GEMINI_MODEL?.trim() || "gemini-2.5-flash",
+    geminiEmbeddingModel:
+      source.GEMINI_EMBEDDING_MODEL?.trim() || "text-embedding-004",
+    aiDailyLimitPerUser,
+    aiOcrConfidenceThreshold,
+    jobWorkerEnabled,
+    jobPollIntervalMs,
   };
 }
 

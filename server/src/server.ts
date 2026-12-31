@@ -1,15 +1,53 @@
+import { createAiAdapterFromEnv } from "./adapters/ai";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { getDefaultPrisma } from "./db/prisma";
+import { extractTopicsForResource } from "./services/examInsights";
+import {
+  embedResourceChunks,
+  ingestResourceById,
+} from "./services/ingestion";
+import { startJobWorker } from "./services/jobQueue";
 
 async function start(): Promise<void> {
   const prisma = getDefaultPrisma();
   await prisma.$connect();
 
-  const app = createApp({ prisma });
+  const ai = createAiAdapterFromEnv();
+  const app = createApp({ prisma, ai });
   const server = app.listen(env.port, () => {
-    console.log(`Server listening on port ${env.port}`);
+    console.log(
+      `Server listening on port ${env.port} (AI: ${ai.isAvailable() ? ai.name : "disabled"})`
+    );
   });
+
+  const jobWorker = env.jobWorkerEnabled
+    ? startJobWorker({
+        prisma,
+        pollIntervalMs: env.jobPollIntervalMs,
+        handlers: {
+          ingest_resource: async (job) => {
+            if (!job.resourceId) return;
+            await ingestResourceById(
+              {
+                prisma,
+                ai,
+                ocrConfidenceThreshold: env.aiOcrConfidenceThreshold,
+              },
+              job.resourceId
+            );
+          },
+          extract_topics: async (job) => {
+            if (!job.resourceId) return;
+            await extractTopicsForResource({ prisma, ai }, job.resourceId);
+          },
+          embed_resource: async (job) => {
+            if (!job.resourceId) return;
+            await embedResourceChunks({ prisma, ai }, job.resourceId);
+          },
+        },
+      })
+    : null;
 
   let shutdownPromise: Promise<void> | undefined;
 
@@ -19,6 +57,8 @@ async function start(): Promise<void> {
     }
 
     console.log(`Received ${signal}; shutting down.`);
+    jobWorker?.stop();
+
     shutdownPromise = new Promise<void>((resolve) => {
       server.close(async (error) => {
         if (error) {

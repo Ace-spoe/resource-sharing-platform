@@ -1,4 +1,6 @@
 import {
+  AlertTriangle,
+  ArrowUpRight,
   ChevronLeft,
   ChevronRight,
   Search,
@@ -6,22 +8,27 @@ import {
   X,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { apiClient } from "../api/client";
+import { HighlightText } from "../components/HighlightText";
 import ResourceRow, {
   type StudyResourceLike,
 } from "../components/ResourceRow";
 import {
   Banner,
   Button,
+  CodePill,
   controlBaseClasses,
   controlStateClasses,
   Skeleton,
+  VerificationBadge,
 } from "../components/ui";
 import type {
   ApiEnvelope,
   Course,
   Department,
+  PageSearchResponse,
+  PageSearchResultItem,
   PaginationMeta,
   TagItem,
 } from "../types/api";
@@ -62,7 +69,11 @@ const SearchPage = () => {
   const [searchParams, setSearchParams] = useSearchParams();
 
   // Canonical values read from URL search params
+  const isFilesMode = searchParams.get("mode") === "files";
   const urlSearch = searchParams.get("search") ?? "";
+  const urlFileQuery = isFilesMode
+    ? (searchParams.get("search") ?? searchParams.get("q") ?? "")
+    : urlSearch;
   const urlDepartment = searchParams.get("department") ?? "";
   const urlCourse = searchParams.get("course") ?? "";
   const urlType = searchParams.get("type") ?? "";
@@ -80,14 +91,16 @@ const SearchPage = () => {
     Number.isInteger(parsedPage) && parsedPage >= 1 ? parsedPage : 1;
 
   // Draft values for text inputs so typing feels instant and supports debounce + Enter
-  const [searchDraft, setSearchDraft] = useState(urlSearch);
+  const [searchDraft, setSearchDraft] = useState(
+    isFilesMode ? urlFileQuery : urlSearch
+  );
   const [yearDraft, setYearDraft] = useState(urlAcademicYear);
   const [teacherDraft, setTeacherDraft] = useState(urlTeacherName);
 
   // Sync drafts when URL changes externally (chip remove, clear all, back/forward)
   useEffect(() => {
-    setSearchDraft(urlSearch);
-  }, [urlSearch]);
+    setSearchDraft(isFilesMode ? urlFileQuery : urlSearch);
+  }, [isFilesMode, urlFileQuery, urlSearch]);
 
   useEffect(() => {
     setYearDraft(urlAcademicYear);
@@ -112,6 +125,10 @@ const SearchPage = () => {
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [fileResults, setFileResults] = useState<PageSearchResultItem[]>([]);
+  const [fileTotal, setFileTotal] = useState(0);
+  const [fileLoading, setFileLoading] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
@@ -207,6 +224,8 @@ const SearchPage = () => {
 
   // Fetch matching Study Resources whenever URL params change
   useEffect(() => {
+    if (isFilesMode) return;
+
     let cancelled = false;
 
     async function loadResources(): Promise<void> {
@@ -263,6 +282,7 @@ const SearchPage = () => {
       cancelled = true;
     };
   }, [
+    isFilesMode,
     urlSearch,
     urlDepartment,
     urlCourse,
@@ -278,10 +298,89 @@ const SearchPage = () => {
     reloadNonce,
   ]);
 
+  // Fetch matching pages inside indexed Study Resources when in "Inside files" mode
+  const trimmedFileQuery = urlFileQuery.trim();
+  const activeFileResults = trimmedFileQuery ? fileResults : [];
+  const activeFileTotal = trimmedFileQuery ? fileTotal : 0;
+  const activeFileError = trimmedFileQuery ? fileError : null;
+  const activeFileLoading = trimmedFileQuery ? fileLoading : false;
+
+  useEffect(() => {
+    if (!isFilesMode || !trimmedFileQuery) return;
+
+    let cancelled = false;
+
+    async function loadFileMatches(): Promise<void> {
+      try {
+        setFileLoading(true);
+        setFileError(null);
+
+        const params = new URLSearchParams({ q: trimmedFileQuery });
+        if (urlCourse.trim()) params.set("course", urlCourse.trim());
+        if (urlDepartment.trim()) params.set("department", urlDepartment.trim());
+
+        const res = await apiClient<
+          ApiEnvelope<PageSearchResponse> | PageSearchResponse
+        >(`/search?${params.toString()}`);
+
+        const payload =
+          "data" in res && res.data ? res.data : (res as PageSearchResponse);
+        const items = Array.isArray(payload?.items) ? payload.items : [];
+
+        if (!cancelled) {
+          setFileResults(items);
+          setFileTotal(
+            typeof payload?.total === "number" ? payload.total : items.length
+          );
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFileError(
+            err instanceof Error
+              ? err.message
+              : "Could not search inside Study Resource files"
+          );
+          setFileResults([]);
+          setFileTotal(0);
+        }
+      } finally {
+        if (!cancelled) setFileLoading(false);
+      }
+    }
+
+    void loadFileMatches();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isFilesMode, trimmedFileQuery, urlCourse, urlDepartment, reloadNonce]);
+
+  function handleModeChange(nextMode: "resources" | "files") {
+    const next = new URLSearchParams(searchParams);
+    next.delete("page");
+    next.delete("q");
+
+    const trimmedDraft = searchDraft.trim();
+    if (trimmedDraft) {
+      next.set("search", trimmedDraft);
+    }
+
+    if (nextMode === "files") {
+      next.set("mode", "files");
+    } else {
+      next.delete("mode");
+    }
+
+    if (next.toString() !== searchParams.toString()) {
+      setSearchParams(next);
+    }
+  }
+
   function handleSearchSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     updateParams({
       search: searchDraft,
+      q: "",
       academicYear: yearDraft,
       teacherName: teacherDraft,
     });
@@ -291,6 +390,7 @@ const SearchPage = () => {
     event.preventDefault();
     updateParams({
       search: searchDraft,
+      q: "",
       academicYear: yearDraft,
       teacherName: teacherDraft,
     });
@@ -298,7 +398,11 @@ const SearchPage = () => {
   }
 
   function handleRemoveFilter(key: string) {
-    if (key === "search") setSearchDraft("");
+    if (key === "search") {
+      setSearchDraft("");
+      updateParams({ search: "", q: "" });
+      return;
+    }
     if (key === "academicYear") setYearDraft("");
     if (key === "teacherName") setTeacherDraft("");
     updateParams({ [key]: "" });
@@ -309,7 +413,9 @@ const SearchPage = () => {
     setYearDraft("");
     setTeacherDraft("");
     const next = new URLSearchParams();
-    if (urlSort && urlSort !== "newest") {
+    if (isFilesMode) {
+      next.set("mode", "files");
+    } else if (urlSort && urlSort !== "newest") {
       next.set("sort", urlSort);
     }
     setSearchParams(next);
@@ -325,8 +431,11 @@ const SearchPage = () => {
   }
 
   const activeChips: ActiveChip[] = [];
-  if (urlSearch) {
-    activeChips.push({ key: "search", label: `Search: ${urlSearch}` });
+  if (isFilesMode ? urlFileQuery.trim() : urlSearch) {
+    activeChips.push({
+      key: "search",
+      label: `Search: ${isFilesMode ? urlFileQuery.trim() : urlSearch}`,
+    });
   }
   if (urlDepartment) {
     const match = departments.find(
@@ -387,11 +496,13 @@ const SearchPage = () => {
     });
   }
 
-  const hasActiveFilters = FILTER_KEYS.some((key) =>
-    key === "verificationStatus"
-      ? Boolean(urlVerificationStatus)
-      : Boolean(searchParams.get(key)?.trim())
-  );
+  const hasActiveFilters = isFilesMode
+    ? Boolean(urlFileQuery.trim() || urlDepartment.trim() || urlCourse.trim())
+    : FILTER_KEYS.some((key) =>
+        key === "verificationStatus"
+          ? Boolean(urlVerificationStatus)
+          : Boolean(searchParams.get(key)?.trim())
+      );
 
   const tagOptionNames = tags.map((tag) => tag.name);
   if (urlTag && !tagOptionNames.includes(urlTag)) {
@@ -403,14 +514,50 @@ const SearchPage = () => {
 
   return (
     <div className="space-y-6">
-      <div className="space-y-2">
-        <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
-          Search archive
-        </h1>
-        <p className="max-w-2xl text-base leading-relaxed text-ink-secondary">
-          Filter Study Resources by Department, Course, academic year, semester,
-          exam type, teacher, or Verification Status.
-        </p>
+      <div className="space-y-3">
+        <div className="space-y-2">
+          <h1 className="font-serif text-3xl font-medium tracking-tight text-ink sm:text-4xl">
+            Search archive
+          </h1>
+          <p className="max-w-2xl text-base leading-relaxed text-ink-secondary">
+            {isFilesMode
+              ? "Search inside extracted text of indexed Study Resources by keyword or phrase."
+              : "Filter Study Resources by Department, Course, academic year, semester, exam type, teacher, or Verification Status."}
+          </p>
+        </div>
+
+        <div
+          role="group"
+          aria-label="Search mode"
+          className="inline-flex w-fit rounded-lg border border-border bg-subtle p-1"
+        >
+          <button
+            type="button"
+            aria-pressed={!isFilesMode}
+            onClick={() => handleModeChange("resources")}
+            className={[
+              "inline-flex min-h-11 items-center rounded-md px-3.5 text-sm font-medium transition-colors cursor-pointer sm:min-h-9",
+              !isFilesMode
+                ? "border border-border-strong bg-surface text-ink"
+                : "border border-transparent text-ink-secondary hover:text-ink",
+            ].join(" ")}
+          >
+            Resources
+          </button>
+          <button
+            type="button"
+            aria-pressed={isFilesMode}
+            onClick={() => handleModeChange("files")}
+            className={[
+              "inline-flex min-h-11 items-center rounded-md px-3.5 text-sm font-medium transition-colors cursor-pointer sm:min-h-9",
+              isFilesMode
+                ? "border border-border-strong bg-surface text-ink"
+                : "border border-transparent text-ink-secondary hover:text-ink",
+            ].join(" ")}
+          >
+            Inside files
+          </button>
+        </div>
       </div>
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -434,7 +581,11 @@ const SearchPage = () => {
               type="search"
               value={searchDraft}
               onChange={(event) => setSearchDraft(event.target.value)}
-              placeholder="Search titles, course codes, descriptions, or teachers"
+              placeholder={
+                isFilesMode
+                  ? "Search inside PDF and scan text (e.g. Dijkstra, eigenvector)"
+                  : "Search titles, course codes, descriptions, or teachers"
+              }
               className={[
                 controlBaseClasses,
                 controlStateClasses(false),
@@ -468,31 +619,33 @@ const SearchPage = () => {
             ) : null}
           </button>
 
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="search-sort-select"
-              className="sr-only sm:not-sr-only sm:text-sm sm:text-ink-secondary"
-            >
-              Sort
-            </label>
-            <select
-              id="search-sort-select"
-              aria-label="Sort results"
-              value={urlSort}
-              onChange={(event) => updateParams({ sort: event.target.value })}
-              className={[
-                controlBaseClasses,
-                controlStateClasses(false),
-                "h-11 w-auto min-w-36 appearance-none cursor-pointer py-2 pr-10 text-sm",
-              ].join(" ")}
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!isFilesMode ? (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="search-sort-select"
+                className="sr-only sm:not-sr-only sm:text-sm sm:text-ink-secondary"
+              >
+                Sort
+              </label>
+              <select
+                id="search-sort-select"
+                aria-label="Sort results"
+                value={urlSort}
+                onChange={(event) => updateParams({ sort: event.target.value })}
+                className={[
+                  controlBaseClasses,
+                  controlStateClasses(false),
+                  "h-11 w-auto min-w-36 appearance-none cursor-pointer py-2 pr-10 text-sm",
+                ].join(" ")}
+              >
+                {SORT_OPTIONS.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -793,130 +946,310 @@ const SearchPage = () => {
             </div>
           ) : null}
 
-          <div className="flex items-baseline justify-between gap-3">
-            <p className="text-sm text-ink-secondary">
-              {loading ? (
-                "Searching archive..."
-              ) : (
-                <>
-                  <span className="font-mono font-medium text-ink tabular-nums">
-                    {pagination.total}
-                  </span>{" "}
-                  {pagination.total === 1 ? "Study Resource" : "Study Resources"}
-                </>
-              )}
-            </p>
-          </div>
-
-          {loading ? (
-            <div
-              role="status"
-              aria-live="polite"
-              aria-label="Loading search results"
-              className="space-y-2 rounded-xl border border-border bg-surface p-4"
-            >
-              {[0, 1, 2, 3].map((row) => (
-                <div key={row} className="space-y-2 py-2">
-                  <Skeleton className="h-5 w-2/3" />
-                  <Skeleton className="h-4 w-1/2" />
-                </div>
-              ))}
-            </div>
-          ) : error ? (
-            <Banner
-              tone="error"
-              title="Could not load search results"
-              action={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setReloadNonce((n) => n + 1)}
-                >
-                  Try again
-                </Button>
-              }
-            >
-              <p>{error}</p>
-            </Banner>
-          ) : resources.length === 0 ? (
-            <div className="rounded-xl border border-border bg-surface px-6 py-12 text-center">
-              <Search
-                className="mx-auto h-6 w-6 text-ink-muted"
-                strokeWidth={1.6}
-                aria-hidden="true"
-              />
-              <h2 className="mt-3 font-serif text-xl font-medium text-ink">
-                No matching Study Resources
-              </h2>
-              <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-secondary">
-                {hasActiveFilters
-                  ? "Adjust or clear your filters to browse more of the archive."
-                  : "No Study Resources have been uploaded yet."}
-              </p>
-              {hasActiveFilters ? (
-                <div className="mt-5">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleClearAllFilters}
-                  >
-                    Clear all filters
-                  </Button>
-                </div>
-              ) : null}
-            </div>
-          ) : (
+          {isFilesMode ? (
             <>
-              <div className="overflow-hidden rounded-xl border border-border bg-surface">
-                <div className="divide-y divide-border">
-                  {resources.map((resource) => (
-                    <ResourceRow
-                      key={resource.id}
-                      resource={resource}
-                      showCourse={true}
-                    />
-                  ))}
-                </div>
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-sm text-ink-secondary">
+                  {!trimmedFileQuery ? (
+                    "Search inside indexed Study Resources"
+                  ) : activeFileLoading ? (
+                    "Searching inside files..."
+                  ) : (
+                    <>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {activeFileTotal}
+                      </span>{" "}
+                      matching {activeFileTotal === 1 ? "page" : "pages"}
+                    </>
+                  )}
+                </p>
               </div>
 
-              {totalPages > 1 ? (
-                <nav
-                  aria-label="Pagination"
-                  className="flex flex-col items-center justify-between gap-3 border-t border-border pt-4 sm:flex-row"
+              {!trimmedFileQuery ? (
+                <div className="rounded-xl border border-border bg-surface px-6 py-12 text-center">
+                  <Search
+                    className="mx-auto h-6 w-6 text-ink-muted"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  <h2 className="mt-3 font-serif text-xl font-medium text-ink">
+                    Search inside Study Resource files
+                  </h2>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-secondary">
+                    Enter a keyword or phrase above to find exact matching pages
+                    inside indexed PDFs and scans. You can narrow results by
+                    Department or Course.
+                  </p>
+                </div>
+              ) : activeFileLoading ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label="Loading page search results"
+                  className="space-y-3 rounded-xl border border-border bg-surface p-4"
                 >
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={currentPage <= 1}
-                    onClick={() => handlePageChange(currentPage - 1)}
-                  >
-                    <ChevronLeft
-                      className="h-4 w-4 shrink-0"
-                      strokeWidth={1.6}
-                      aria-hidden="true"
-                    />
-                    <span>Previous</span>
-                  </Button>
+                  {[0, 1, 2].map((row) => (
+                    <div key={row} className="space-y-2 py-2">
+                      <div className="flex gap-2">
+                        <Skeleton className="h-5 w-1/2" />
+                        <Skeleton className="h-5 w-14" />
+                      </div>
+                      <Skeleton className="h-4 w-full" />
+                      <Skeleton className="h-4 w-3/4" />
+                    </div>
+                  ))}
+                </div>
+              ) : activeFileError ? (
+                <Banner
+                  tone="error"
+                  title="Could not search inside files"
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setReloadNonce((n) => n + 1)}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  <p>{activeFileError}</p>
+                </Banner>
+              ) : activeFileResults.length === 0 ? (
+                <div className="rounded-xl border border-border bg-surface px-6 py-12 text-center">
+                  <Search
+                    className="mx-auto h-6 w-6 text-ink-muted"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  <h2 className="mt-3 font-serif text-xl font-medium text-ink">
+                    No matching pages
+                  </h2>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-secondary">
+                    No indexed Study Resource pages matched{" "}
+                    <span className="font-medium text-ink">
+                      “{trimmedFileQuery}”
+                    </span>
+                    . Try a different phrase or clear Department and Course
+                    filters.
+                  </p>
+                  {hasActiveFilters ? (
+                    <div className="mt-5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleClearAllFilters}
+                      >
+                        Clear all filters
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface">
+                  {activeFileResults.map((item) => {
+                    const targetHref = `/resources/${item.resourceId}?page=${item.pageNo}`;
+                    const metaParts = [
+                      item.courseTitle || null,
+                      formatResourceType(item.resourceType),
+                      item.academicYear || null,
+                      item.semester ? formatSemester(item.semester) : null,
+                      item.examType ? formatExamType(item.examType) : null,
+                    ].filter(Boolean);
 
-                  <span className="font-mono text-xs text-ink-secondary tabular-nums">
-                    Page {currentPage} of {totalPages}
-                  </span>
+                    return (
+                      <li
+                        key={`${item.resourceId}-${item.pageNo}`}
+                        className="p-4 transition-colors hover:bg-subtle/40 sm:p-5"
+                      >
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                          <div className="min-w-0 flex-1 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {item.courseCode ? (
+                                <CodePill>{item.courseCode}</CodePill>
+                              ) : null}
+                              <Link
+                                to={targetHref}
+                                className="font-medium text-ink transition-colors hover:text-accent hover:underline"
+                              >
+                                {item.title}
+                              </Link>
+                              <CodePill>p. {item.pageNo}</CodePill>
+                              <VerificationBadge
+                                status={item.verificationStatus}
+                              />
+                              {item.needsReview ? (
+                                <span className="inline-flex items-center gap-1 rounded-md border border-unverified-border bg-unverified-soft px-2 py-0.5 text-xs font-medium text-unverified">
+                                  <AlertTriangle
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    strokeWidth={1.6}
+                                    aria-hidden="true"
+                                  />
+                                  <span>Needs OCR review</span>
+                                </span>
+                              ) : null}
+                            </div>
 
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={currentPage >= totalPages}
-                    onClick={() => handlePageChange(currentPage + 1)}
-                  >
-                    <span>Next</span>
-                    <ChevronRight
-                      className="h-4 w-4 shrink-0"
-                      strokeWidth={1.6}
-                      aria-hidden="true"
-                    />
-                  </Button>
-                </nav>
-              ) : null}
+                            <p className="text-sm leading-relaxed text-ink-secondary">
+                              <HighlightText
+                                segments={item.highlights}
+                                fallback={item.snippet}
+                              />
+                            </p>
+
+                            {metaParts.length > 0 ? (
+                              <p className="text-xs text-ink-muted">
+                                {metaParts.join(" · ")}
+                              </p>
+                            ) : null}
+                          </div>
+
+                          <Link
+                            to={targetHref}
+                            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:bg-subtle sm:min-h-9"
+                          >
+                            <span>Open p. {item.pageNo}</span>
+                            <ArrowUpRight
+                              className="h-3.5 w-3.5 shrink-0"
+                              strokeWidth={1.6}
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          ) : (
+            <>
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-sm text-ink-secondary">
+                  {loading ? (
+                    "Searching archive..."
+                  ) : (
+                    <>
+                      <span className="font-mono font-medium text-ink tabular-nums">
+                        {pagination.total}
+                      </span>{" "}
+                      {pagination.total === 1 ? "Study Resource" : "Study Resources"}
+                    </>
+                  )}
+                </p>
+              </div>
+
+              {loading ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  aria-label="Loading search results"
+                  className="space-y-2 rounded-xl border border-border bg-surface p-4"
+                >
+                  {[0, 1, 2, 3].map((row) => (
+                    <div key={row} className="space-y-2 py-2">
+                      <Skeleton className="h-5 w-2/3" />
+                      <Skeleton className="h-4 w-1/2" />
+                    </div>
+                  ))}
+                </div>
+              ) : error ? (
+                <Banner
+                  tone="error"
+                  title="Could not load search results"
+                  action={
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setReloadNonce((n) => n + 1)}
+                    >
+                      Try again
+                    </Button>
+                  }
+                >
+                  <p>{error}</p>
+                </Banner>
+              ) : resources.length === 0 ? (
+                <div className="rounded-xl border border-border bg-surface px-6 py-12 text-center">
+                  <Search
+                    className="mx-auto h-6 w-6 text-ink-muted"
+                    strokeWidth={1.6}
+                    aria-hidden="true"
+                  />
+                  <h2 className="mt-3 font-serif text-xl font-medium text-ink">
+                    No matching Study Resources
+                  </h2>
+                  <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-ink-secondary">
+                    {hasActiveFilters
+                      ? "Adjust or clear your filters to browse more of the archive."
+                      : "No Study Resources have been uploaded yet."}
+                  </p>
+                  {hasActiveFilters ? (
+                    <div className="mt-5">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={handleClearAllFilters}
+                      >
+                        Clear all filters
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <div className="overflow-hidden rounded-xl border border-border bg-surface">
+                    <div className="divide-y divide-border">
+                      {resources.map((resource) => (
+                        <ResourceRow
+                          key={resource.id}
+                          resource={resource}
+                          showCourse={true}
+                        />
+                      ))}
+                    </div>
+                  </div>
+
+                  {totalPages > 1 ? (
+                    <nav
+                      aria-label="Pagination"
+                      className="flex flex-col items-center justify-between gap-3 border-t border-border pt-4 sm:flex-row"
+                    >
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={currentPage <= 1}
+                        onClick={() => handlePageChange(currentPage - 1)}
+                      >
+                        <ChevronLeft
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.6}
+                          aria-hidden="true"
+                        />
+                        <span>Previous</span>
+                      </Button>
+
+                      <span className="font-mono text-xs text-ink-secondary tabular-nums">
+                        Page {currentPage} of {totalPages}
+                      </span>
+
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={currentPage >= totalPages}
+                        onClick={() => handlePageChange(currentPage + 1)}
+                      >
+                        <span>Next</span>
+                        <ChevronRight
+                          className="h-4 w-4 shrink-0"
+                          strokeWidth={1.6}
+                          aria-hidden="true"
+                        />
+                      </Button>
+                    </nav>
+                  ) : null}
+                </>
+              )}
             </>
           )}
         </section>

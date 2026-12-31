@@ -7,6 +7,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build": "prisma generate && tsc -p tsconfig.build.json",
     "test": "node --import tsx --test tests/*.test.ts",
+    "eval:retrieval": "node --import tsx eval/run-retrieval-eval.ts",
+    "eval:retrieval:db": "node --import tsx eval/run-retrieval-eval.ts --db",
     "start": "node dist/src/server.js",
     "dev": "node --watch --import tsx src/server.ts",
     "db:generate": "prisma generate",
@@ -32,7 +34,8 @@
     "pg": "^8.23.1",
     "prisma": "^7.10.0",
     "save": "^2.9.0",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.15",
+    "unpdf": "^3.1.1"
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

@@ -8,8 +8,12 @@ import {
   Upload,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiClient, ApiError } from "../api/client";
+import { AskCoursePanel } from "../components/AskCoursePanel";
+import { CourseFileSearchPanel } from "../components/CourseFileSearchPanel";
+import { CourseInsightsPanel } from "../components/CourseInsightsPanel";
+import { CourseTabs, type CourseTabId } from "../components/CourseTabs";
 import ResourceRow, {
   type StudyResourceLike,
 } from "../components/ResourceRow";
@@ -143,8 +147,37 @@ function getYearResourceCount(yearGroup: ArchiveApiYearGroup): number {
   );
 }
 
+const VALID_COURSE_TABS = new Set<CourseTabId>([
+  "archive",
+  "files",
+  "insights",
+  "ask",
+]);
+
+function parseCourseTab(raw: string | null): CourseTabId {
+  if (raw && VALID_COURSE_TABS.has(raw as CourseTabId)) {
+    return raw as CourseTabId;
+  }
+  return "archive";
+}
+
 const CourseArchivePage = () => {
   const { id = "" } = useParams<{ id: string }>();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseCourseTab(searchParams.get("tab"));
+
+  const handleTabChange = useCallback(
+    (nextTab: CourseTabId) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === "archive") {
+        next.delete("tab");
+      } else {
+        next.set("tab", nextTab);
+      }
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams]
+  );
 
   const [archive, setArchive] = useState<ArchiveApiData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -325,48 +358,88 @@ const CourseArchivePage = () => {
         </ol>
       </nav>
 
-      <div className="rounded-xl border border-border bg-surface p-5 sm:p-6">
-        <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 space-y-3">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <CodePill>{course.code}</CodePill>
-              <span className="font-mono text-xs text-ink-muted tabular-nums">
-                {totalResources}{" "}
-                {totalResources === 1 ? "Study Resource" : "Study Resources"}
-              </span>
+      <div className="space-y-4">
+        <div className="rounded-xl border border-border bg-surface p-5 sm:p-6">
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <CodePill>{course.code}</CodePill>
+                <span className="font-mono text-xs text-ink-muted tabular-nums">
+                  {totalResources}{" "}
+                  {totalResources === 1 ? "Study Resource" : "Study Resources"}
+                </span>
+              </div>
+
+              <h1 className="font-serif text-3xl font-medium tracking-tight text-ink">
+                {course.title}
+              </h1>
+
+              {course.description ? (
+                <p className="max-w-2xl text-sm leading-relaxed text-ink-secondary">
+                  {course.description}
+                </p>
+              ) : null}
+
+              {departments.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  <span className="mr-1 text-xs text-ink-muted">Departments:</span>
+                  {departments.map((name) => (
+                    <Tag key={name}>{name}</Tag>
+                  ))}
+                </div>
+              ) : null}
             </div>
 
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-ink">
-              {course.title}
-            </h1>
-
-            {course.description ? (
-              <p className="max-w-2xl text-sm leading-relaxed text-ink-secondary">
-                {course.description}
-              </p>
-            ) : null}
-
-            {departments.length > 0 ? (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="mr-1 text-xs text-ink-muted">Departments:</span>
-                {departments.map((name) => (
-                  <Tag key={name}>{name}</Tag>
-                ))}
-              </div>
-            ) : null}
+            <Link
+              to={courseUploadUrl}
+              className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-transparent bg-accent px-4 py-2 text-sm font-medium text-white whitespace-nowrap transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            >
+              <Upload className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+              <span>Upload to this course</span>
+            </Link>
           </div>
-
-          <Link
-            to={courseUploadUrl}
-            className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-lg border border-transparent bg-accent px-4 py-2 text-sm font-medium text-white whitespace-nowrap transition-colors duration-150 hover:bg-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-          >
-            <Upload className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
-            <span>Upload to this course</span>
-          </Link>
         </div>
+
+        <CourseTabs activeTab={activeTab} onChange={handleTabChange} />
       </div>
 
-      {missingExams.length > 0 ? (
+      {activeTab === "files" ? (
+        <div
+          id="course-panel-files"
+          role="tabpanel"
+          aria-labelledby="course-tab-files"
+        >
+          <CourseFileSearchPanel courseId={course.id} courseCode={course.code} />
+        </div>
+      ) : activeTab === "insights" ? (
+        <div
+          id="course-panel-insights"
+          role="tabpanel"
+          aria-labelledby="course-tab-insights"
+        >
+          <CourseInsightsPanel courseId={course.id} courseCode={course.code} />
+        </div>
+      ) : activeTab === "ask" ? (
+        <div
+          id="course-panel-ask"
+          role="tabpanel"
+          aria-labelledby="course-tab-ask"
+        >
+          <AskCoursePanel
+            courseId={course.id}
+            courseCode={course.code}
+            courseTitle={course.title}
+            onSwitchTab={handleTabChange}
+          />
+        </div>
+      ) : (
+        <div
+          id="course-panel-archive"
+          role="tabpanel"
+          aria-labelledby="course-tab-archive"
+          className="space-y-8"
+        >
+          {missingExams.length > 0 ? (
         <section
           aria-label="Missing exams summary"
           className="rounded-xl border border-dashed border-border-strong bg-subtle/60 px-4 py-3.5 sm:px-5"
@@ -712,6 +785,8 @@ const CourseArchivePage = () => {
               by a Moderator when flagged or during archive checks.
             </span>
           </div>
+        </div>
+      )}
         </div>
       )}
     </div>

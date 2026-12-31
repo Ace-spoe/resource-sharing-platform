@@ -10,7 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, apiClient, getApiBaseUrl } from "../api/client";
 import {
   EditResourceDialog,
@@ -112,7 +112,17 @@ function hasModeratorScopeForResource(
 export function ResourceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { user, isVerified, isAdmin } = useAuth();
+
+  const rawPageParam = searchParams.get("page")?.trim() ?? "";
+  const parsedPageParam = /^\d+$/.test(rawPageParam)
+    ? Number(rawPageParam)
+    : NaN;
+  const initialPage =
+    Number.isInteger(parsedPageParam) && parsedPageParam >= 1
+      ? parsedPageParam
+      : null;
 
   const [resource, setResource] = useState<EditableResource | null>(null);
   const [loading, setLoading] = useState(true);
@@ -871,6 +881,34 @@ export function ResourceDetailPage() {
         </dl>
       </section>
 
+      {resource.needsOcrReview ||
+      (resource.lowConfidencePages && resource.lowConfidencePages.length > 0) ? (
+        (() => {
+          const uniquePages = [
+            ...new Set(resource.lowConfidencePages ?? []),
+          ].sort((a, b) => a - b);
+          return (
+            <Banner tone="warning" title="Low OCR confidence detected">
+              <p>
+                {uniquePages.length > 0 ? (
+                  <>
+                    Extracted text on{" "}
+                    <span className="font-mono text-ink tabular-nums">
+                      {uniquePages.length === 1
+                        ? `page ${uniquePages[0]}`
+                        : `pages ${uniquePages.join(", ")}`}
+                    </span>{" "}
+                    had low OCR confidence and may need Moderator review.
+                  </>
+                ) : (
+                  "Some scanned pages had low OCR confidence and may need Moderator review."
+                )}
+              </p>
+            </Banner>
+          );
+        })()
+      ) : null}
+
       <PdfViewer
         resourceId={resource.id}
         title={resource.title}
@@ -879,6 +917,7 @@ export function ResourceDetailPage() {
         mimeType={resource.mimeType}
         fileSize={resource.fileSize}
         isTakenDown={resource.verificationStatus === "taken_down"}
+        initialPage={initialPage}
       />
 
       {resource.verificationStatus !== "taken_down" ? (

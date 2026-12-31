@@ -110,6 +110,12 @@ export interface StudyResource {
   verifiedById?: string | null;
   verifiedAt?: string | null;
   takedownReason?: string | null;
+  pageCount?: number | null;
+  ingestionStatus?: IngestionStatus | string;
+  ingestionError?: string | null;
+  indexedAt?: string | null;
+  needsOcrReview?: boolean;
+  lowConfidencePages?: number[];
   avgRating?: number | string | null;
   /** Optional alias while migrating legacy fixtures */
   averageRating?: number | string | null;
@@ -195,4 +201,142 @@ export interface Report {
   > | null;
   reporter?: Pick<User, "id" | "name" | "email"> | null;
   createdAt: string;
+}
+
+/* ---------- CampArc v2 (R2: Intelligence) ---------- */
+
+export type IngestionStatus = "pending" | "processing" | "completed" | "failed";
+
+export interface HighlightSegment {
+  text: string;
+  match: boolean;
+}
+
+export interface PageSearchResultItem {
+  resourceId: string;
+  title: string;
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  resourceType: ResourceType;
+  academicYear?: string | null;
+  semester?: Semester | null;
+  examType?: ExamType | null;
+  verificationStatus: VerificationStatus;
+  pageNo: number;
+  ocrConfidence?: number | null;
+  needsReview: boolean;
+  snippet: string;
+  highlights: HighlightSegment[];
+  score: number;
+}
+
+export interface PageSearchResponse {
+  query: string;
+  items: PageSearchResultItem[];
+  total: number;
+}
+
+export interface ResourceSuggestData {
+  suggested: boolean;
+  fallbackReason?: string;
+  title?: string;
+  courseId?: string | null;
+  courseCode?: string | null;
+  academicYear?: string | null;
+  semester?: Semester | null;
+  resourceType?: ResourceType | null;
+  examType?: ExamType | null;
+  tags: string[];
+  remainingQuota?: number;
+}
+
+export interface InsightSourceRef {
+  questionId: string;
+  resourceId: string;
+  title: string;
+  pageNo: number;
+  academicYear?: string | null;
+  questionNumber?: string | null;
+  excerpt: string;
+  approved: boolean;
+  verificationStatus?: VerificationStatus;
+}
+
+export interface CourseTopicInsight {
+  topicId: string;
+  name: string;
+  slug: string;
+  approved: boolean;
+  questionCount: number;
+  byYear: Record<string, number>;
+  sources: InsightSourceRef[];
+}
+
+export interface CourseInsightsData {
+  courseId: string;
+  courseCode: string;
+  courseTitle: string;
+  years: string[];
+  totalQuestions: number;
+  topics: CourseTopicInsight[];
+  cached?: boolean;
+}
+
+export interface AskCitation {
+  index: number;
+  resourceId: string;
+  title: string;
+  pageNo: number;
+  excerpt: string;
+  verificationStatus?: VerificationStatus;
+}
+
+export interface AskCourseResponse {
+  answer: string;
+  refused: boolean;
+  citations: AskCitation[];
+  cached: boolean;
+  aiAvailable: boolean;
+  retrievalMode: "hybrid_pgvector" | "hybrid_floats" | "tsvector_keyword";
+  remainingQuota?: number;
+}
+
+export interface ModerationOcrPage {
+  id: string;
+  resourceId: string;
+  pageNo: number;
+  text: string;
+  extractionMethod: string;
+  ocrConfidence?: number | null;
+  needsReview: boolean;
+  reviewNote?: string | null;
+  resource: {
+    id: string;
+    title: string;
+    courseId: string;
+    verificationStatus: VerificationStatus;
+    course: CourseSummary;
+  };
+  updatedAt: string;
+}
+
+export interface ModerationTopic {
+  id: string;
+  courseId: string;
+  name: string;
+  slug: string;
+  approved: boolean;
+  course: CourseSummary;
+  questionCount: number;
+  questions: Array<{
+    id: string;
+    resourceId: string;
+    pageNo: number;
+    questionNumber?: string | null;
+    text: string;
+    academicYear?: string | null;
+    approved: boolean;
+    resource?: { id: string; title: string };
+  }>;
 }

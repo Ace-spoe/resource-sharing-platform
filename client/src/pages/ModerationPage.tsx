@@ -1032,13 +1032,14 @@ const ModerationPage = () => {
                             variant="danger"
                             size="sm"
                             disabled={busyKey === `takedown:${report.resourceId}`}
-                            onClick={() =>
+                            onClick={() => {
+                              if (!report.resourceId) return;
                               void handleConfirmTakedown(
                                 report.resourceId,
                                 resource?.title ?? "Study Resource",
                                 "reports"
-                              )
-                            }
+                              );
+                            }}
                           >
                             {busyKey === `takedown:${report.resourceId}`
                               ? "Taking down..."

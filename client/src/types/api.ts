@@ -132,7 +132,12 @@ export interface StudyResource {
     avatarConfig?: AvatarConfig | null;
   } | null;
   /** Optional alias while migrating legacy fixtures */
-  uploadedBy?: { id: string; name: string | null; isAlumnus?: boolean } | null;
+  uploadedBy?: {
+    id: string;
+    name: string | null;
+    isAlumnus?: boolean;
+    avatarConfig?: AvatarConfig | null;
+  } | null;
   createdAt: string;
   updatedAt?: string;
 }

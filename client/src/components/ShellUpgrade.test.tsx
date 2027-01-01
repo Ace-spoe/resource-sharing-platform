@@ -307,6 +307,7 @@ describe("CourseTabs", () => {
     const tabs = within(tablist).getAllByRole("tab");
     expect(tabs.map((t) => t.textContent)).toEqual([
       "Archive",
+      "Q&A & Requests",
       "Search in Files",
       "Insights",
       "Ask this Course",
@@ -323,21 +324,21 @@ describe("CourseTabs", () => {
     expect(onChange).not.toHaveBeenCalled();
 
     await user.keyboard("{Enter}");
-    expect(onChange).toHaveBeenCalledWith("files");
+    expect(onChange).toHaveBeenCalledWith("posts");
 
     await user.keyboard("{End}");
-    expect(tabs[3]).toHaveFocus();
+    expect(tabs[4]).toHaveFocus();
 
     await user.keyboard("{ArrowRight}");
     expect(tabs[0]).toHaveFocus();
 
     await user.keyboard("{ArrowLeft}");
-    expect(tabs[3]).toHaveFocus();
+    expect(tabs[4]).toHaveFocus();
 
     await user.keyboard("{Home}");
     expect(tabs[0]).toHaveFocus();
 
-    await user.click(tabs[2]);
+    await user.click(tabs[3]);
     expect(onChange).toHaveBeenCalledWith("insights");
   });
 });

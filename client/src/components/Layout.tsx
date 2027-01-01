@@ -113,7 +113,7 @@ export function Layout({ children }: LayoutProps) {
         </div>
       ) : null}
 
-      <div className="mx-auto flex w-full max-w-7xl flex-1">
+      <div className="mx-auto flex w-full max-w-[1440px] flex-1">
         <Sidebar
           collapsed={sidebarCollapsed}
           mobileOpen={mobileSidebarOpen}

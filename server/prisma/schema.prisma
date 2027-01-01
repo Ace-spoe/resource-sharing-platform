@@ -66,6 +66,27 @@ enum JobStatus {
   failed
 }
 
+enum CommentTag {
+  general
+  clarification
+  errata
+  solution
+}
+
+enum CoursePostType {
+  clarification
+  errata
+  solution
+  resource_request
+}
+
+enum CoursePostStatus {
+  open
+  answered
+  fulfilled
+  removed
+}
+
 model User {
   id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   name                   String                  @db.Text
@@ -74,22 +95,34 @@ model User {
   password               String                  @db.Text
   emailVerifiedAt        DateTime?               @map("email_verified_at") @db.Timestamptz(6)
   backupEmail            String?                 @map("backup_email") @db.Text
-  isAlumnus              Boolean                 @default(false) @map("is_alumnus")
-  graduationYear         Int?                    @map("graduation_year")
-  createdAt              DateTime?               @default(now()) @map("created_at") @db.Timestamptz(6)
-  resources              Resource[]              @relation("ResourceUploader")
-  verifiedResources      Resource[]              @relation("ResourceVerifier")
-  takenDownResources     Resource[]              @relation("ResourceTakedownActor")
-  ratings                Rating[]
-  moderatorScopes        ModeratorScope[]
-  verificationCodes      EmailVerificationCode[]
-  alumniRequests         AlumniRequest[]         @relation("AlumniApplicant")
-  reviewedAlumniRequests AlumniRequest[]         @relation("AlumniReviewer")
-  reportsSubmitted       Report[]                @relation("ReportSubmitter")
-  reportsResolved        Report[]                @relation("ReportResolver")
-  reviewedPages          ResourcePage[]          @relation("ResourcePageReviewer")
-  reviewedQuestions      Question[]              @relation("QuestionReviewer")
-  aiUsage                AiUsage[]
+  isAlumnus                 Boolean                 @default(false) @map("is_alumnus")
+  graduationYear            Int?                    @map("graduation_year")
+  bio                       String?                 @db.Text
+  displayTag                String?                 @map("display_tag") @db.Text
+  avatarConfig              Json?                   @map("avatar_config")
+  createdAt                 DateTime?               @default(now()) @map("created_at") @db.Timestamptz(6)
+  resources                 Resource[]              @relation("ResourceUploader")
+  verifiedResources         Resource[]              @relation("ResourceVerifier")
+  takenDownResources        Resource[]              @relation("ResourceTakedownActor")
+  ratings                   Rating[]
+  moderatorScopes           ModeratorScope[]
+  verificationCodes         EmailVerificationCode[]
+  alumniRequests            AlumniRequest[]         @relation("AlumniApplicant")
+  reviewedAlumniRequests    AlumniRequest[]         @relation("AlumniReviewer")
+  reportsSubmitted          Report[]                @relation("ReportSubmitter")
+  reportsResolved           Report[]                @relation("ReportResolver")
+  reviewedPages             ResourcePage[]          @relation("ResourcePageReviewer")
+  reviewedQuestions         Question[]              @relation("QuestionReviewer")
+  aiUsage                   AiUsage[]
+  resourceComments          ResourceComment[]       @relation("ResourceCommentAuthor")
+  removedResourceComments   ResourceComment[]       @relation("ResourceCommentRemover")
+  resourceCommentVotes      ResourceCommentVote[]
+  coursePosts               CoursePost[]            @relation("CoursePostAuthor")
+  coursePostComments        CoursePostComment[]     @relation("CoursePostCommentAuthor")
+  removedCoursePostComments CoursePostComment[]     @relation("CoursePostCommentRemover")
+  coursePostVotes           CoursePostVote[]
+  coursePostCommentVotes    CoursePostCommentVote[]
+  userBadges                UserBadge[]
 
   @@map("users")
 }
@@ -122,6 +155,7 @@ model Course {
   topics           Topic[]
   questions        Question[]
   aiCaches         AiCache[]
+  posts            CoursePost[]
 
   @@map("courses")
 }
@@ -192,6 +226,9 @@ model Resource {
   pages              ResourcePage[]
   chunks             Chunk[]
   questions          Question[]
+  comments           ResourceComment[]
+  linkedPosts        CoursePost[]       @relation("CoursePostLinkedResource")
+  fulfilledPosts     CoursePost[]       @relation("CoursePostFulfilledByResource")
 
   @@index([courseId, academicYear, semester])
   @@index([verificationStatus])
@@ -266,22 +303,33 @@ model AlumniRequest {
 }
 
 model Report {
-  id             String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  resourceId     String       @map("resource_id") @db.Uuid
-  reporterId     String       @map("reporter_id") @db.Uuid
-  reason         String       @db.Text
-  details        String?      @db.Text
-  status         ReportStatus @default(open)
-  resolvedById   String?      @map("resolved_by_id") @db.Uuid
-  resolutionNote String?      @map("resolution_note") @db.Text
-  resolvedAt     DateTime?    @map("resolved_at") @db.Timestamptz(6)
-  createdAt      DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
-  resource       Resource     @relation(fields: [resourceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  reporter       User         @relation("ReportSubmitter", fields: [reporterId], references: [id], onDelete: Cascade, onUpdate: NoAction)
-  resolvedBy     User?        @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  targetType          String             @default("resource") @map("target_type") @db.Text
+  resourceId          String?            @map("resource_id") @db.Uuid
+  resourceCommentId   String?            @map("resource_comment_id") @db.Uuid
+  coursePostId        String?            @map("course_post_id") @db.Uuid
+  coursePostCommentId String?            @map("course_post_comment_id") @db.Uuid
+  reporterId          String             @map("reporter_id") @db.Uuid
+  reason              String             @db.Text
+  details             String?            @db.Text
+  status              ReportStatus       @default(open)
+  resolvedById        String?            @map("resolved_by_id") @db.Uuid
+  resolutionNote      String?            @map("resolution_note") @db.Text
+  resolvedAt          DateTime?          @map("resolved_at") @db.Timestamptz(6)
+  createdAt           DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  resource            Resource?          @relation(fields: [resourceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  resourceComment     ResourceComment?   @relation(fields: [resourceCommentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  coursePost          CoursePost?        @relation(fields: [coursePostId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  coursePostComment   CoursePostComment? @relation(fields: [coursePostCommentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  reporter            User               @relation("ReportSubmitter", fields: [reporterId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  resolvedBy          User?              @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
 
   @@index([status, createdAt])
+  @@index([targetType, status])
   @@index([resourceId])
+  @@index([resourceCommentId])
+  @@index([coursePostId])
+  @@index([coursePostCommentId])
   @@map("reports")
 }
 
@@ -418,4 +466,160 @@ model AiCache {
 
   @@index([courseId, feature])
   @@map("ai_cache")
+}
+
+model ResourceComment {
+  id                 String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  resourceId         String                @map("resource_id") @db.Uuid
+  authorId           String                @map("author_id") @db.Uuid
+  parentId           String?               @map("parent_id") @db.Uuid
+  pageNo             Int?                  @map("page_no")
+  body               String                @db.Text
+  tag                CommentTag            @default(general)
+  upvotesCount       Int                   @default(0) @map("upvotes_count")
+  isAcceptedSolution Boolean               @default(false) @map("is_accepted_solution")
+  isRemoved          Boolean               @default(false) @map("is_removed")
+  removedReason      String?               @map("removed_reason") @db.Text
+  removedById        String?               @map("removed_by_id") @db.Uuid
+  removedAt          DateTime?             @map("removed_at") @db.Timestamptz(6)
+  createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  resource           Resource              @relation(fields: [resourceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  author             User                  @relation("ResourceCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  removedBy          User?                 @relation("ResourceCommentRemover", fields: [removedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  parent             ResourceComment?      @relation("ResourceCommentThread", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  replies            ResourceComment[]     @relation("ResourceCommentThread")
+  votes              ResourceCommentVote[]
+  reports            Report[]
+
+  @@index([resourceId, createdAt])
+  @@index([parentId])
+  @@index([authorId])
+  @@map("resource_comments")
+}
+
+model ResourceCommentVote {
+  id        String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  commentId String          @map("comment_id") @db.Uuid
+  userId    String          @map("user_id") @db.Uuid
+  createdAt DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  comment   ResourceComment @relation(fields: [commentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([commentId, userId])
+  @@index([userId])
+  @@map("resource_comment_votes")
+}
+
+model CoursePost {
+  id                    String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  courseId              String              @map("course_id") @db.Uuid
+  authorId              String              @map("author_id") @db.Uuid
+  type                  CoursePostType
+  title                 String              @db.Text
+  body                  String              @db.Text
+  linkedResourceId      String?             @map("linked_resource_id") @db.Uuid
+  linkedPageNo          Int?                @map("linked_page_no")
+  requestedAcademicYear String?             @map("requested_academic_year") @db.Text
+  requestedSemester     Semester?           @map("requested_semester")
+  requestedExamType     ExamType?           @map("requested_exam_type")
+  fulfilledByResourceId String?             @map("fulfilled_by_resource_id") @db.Uuid
+  status                CoursePostStatus    @default(open)
+  upvotesCount          Int                 @default(0) @map("upvotes_count")
+  commentsCount         Int                 @default(0) @map("comments_count")
+  createdAt             DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt             DateTime            @updatedAt @map("updated_at") @db.Timestamptz(6)
+  course                Course              @relation(fields: [courseId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  author                User                @relation("CoursePostAuthor", fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  linkedResource        Resource?           @relation("CoursePostLinkedResource", fields: [linkedResourceId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  fulfilledByResource   Resource?           @relation("CoursePostFulfilledByResource", fields: [fulfilledByResourceId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  comments              CoursePostComment[]
+  votes                 CoursePostVote[]
+  reports               Report[]
+
+  @@index([courseId, status, createdAt])
+  @@index([courseId, type])
+  @@index([authorId])
+  @@index([linkedResourceId])
+  @@index([fulfilledByResourceId])
+  @@map("course_posts")
+}
+
+model CoursePostComment {
+  id            String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  postId        String                  @map("post_id") @db.Uuid
+  authorId      String                  @map("author_id") @db.Uuid
+  parentId      String?                 @map("parent_id") @db.Uuid
+  body          String                  @db.Text
+  upvotesCount  Int                     @default(0) @map("upvotes_count")
+  isRemoved     Boolean                 @default(false) @map("is_removed")
+  removedReason String?                 @map("removed_reason") @db.Text
+  removedById   String?                 @map("removed_by_id") @db.Uuid
+  removedAt     DateTime?               @map("removed_at") @db.Timestamptz(6)
+  createdAt     DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt     DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+  post          CoursePost              @relation(fields: [postId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  author        User                    @relation("CoursePostCommentAuthor", fields: [authorId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  removedBy     User?                   @relation("CoursePostCommentRemover", fields: [removedById], references: [id], onDelete: SetNull, onUpdate: NoAction)
+  parent        CoursePostComment?      @relation("CoursePostCommentThread", fields: [parentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  replies       CoursePostComment[]     @relation("CoursePostCommentThread")
+  votes         CoursePostCommentVote[]
+  reports       Report[]
+
+  @@index([postId, createdAt])
+  @@index([parentId])
+  @@index([authorId])
+  @@map("course_post_comments")
+}
+
+model CoursePostVote {
+  id        String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  postId    String     @map("post_id") @db.Uuid
+  userId    String     @map("user_id") @db.Uuid
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  post      CoursePost @relation(fields: [postId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([postId, userId])
+  @@index([userId])
+  @@map("course_post_votes")
+}
+
+model CoursePostCommentVote {
+  id        String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  commentId String            @map("comment_id") @db.Uuid
+  userId    String            @map("user_id") @db.Uuid
+  createdAt DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  comment   CoursePostComment @relation(fields: [commentId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  user      User              @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([commentId, userId])
+  @@index([userId])
+  @@map("course_post_comment_votes")
+}
+
+model Badge {
+  id          String      @id @db.Text
+  name        String      @db.Text
+  description String      @db.Text
+  criteria    String      @db.Text
+  icon        String      @db.Text
+  sortOrder   Int         @default(0) @map("sort_order")
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  userBadges  UserBadge[]
+
+  @@map("badges")
+}
+
+model UserBadge {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  badgeId   String   @map("badge_id") @db.Text
+  awardedAt DateTime @default(now()) @map("awarded_at") @db.Timestamptz(6)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  badge     Badge    @relation(fields: [badgeId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([userId, badgeId])
+  @@index([userId])
+  @@map("user_badges")
 }

@@ -248,7 +248,7 @@ describe("ModerationPage", () => {
     await screen.findByRole("heading", { name: /moderation console/i });
 
     // Resolve a Report
-    await user.click(screen.getByRole("tab", { name: /reports/i }));
+    await user.click(screen.getByRole("tab", { name: /^reports$/i }));
     expect(
       await screen.findByRole("link", { name: /algorithm study notes/i })
     ).toBeInTheDocument();

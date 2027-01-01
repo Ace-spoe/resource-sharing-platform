@@ -25,8 +25,10 @@ import { createAdminModeratorsRouter } from "./routes/adminModerators.routes";
 import { createAdminUsersRouter } from "./routes/adminUsers.routes";
 import { createAlumniRouter } from "./routes/alumni.routes";
 import { createAuthRouter } from "./routes/auth.routes";
+import { createCoursePostRouter } from "./routes/coursePost.routes";
 import { createCourseRouter } from "./routes/course.routes";
 import { createDepartmentRouter } from "./routes/department.routes";
+import { createDiscussionRouter } from "./routes/discussion.routes";
 import { createHealthRouter } from "./routes/health.routes";
 import {
   createCourseIntelligenceRouter,
@@ -36,6 +38,7 @@ import {
   createModerationQueueRouter,
   createModerationResourceRouter,
 } from "./routes/moderation.routes";
+import { createProfileRouter } from "./routes/profile.routes";
 import { createRatingRouter } from "./routes/rating.routes";
 import { createReportRouter } from "./routes/report.routes";
 import { createResourceRouter } from "./routes/resource.routes";
@@ -165,6 +168,10 @@ export function createApp(deps: AppDeps = {}): Express {
       studentEmailDomains,
     })
   );
+  app.use(
+    "/api/users",
+    createProfileRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
   app.use("/api/users", createUserRouter({ getPrisma, authMiddleware }));
   app.use(
     "/api/departments",
@@ -224,6 +231,14 @@ export function createApp(deps: AppDeps = {}): Express {
   app.use(
     "/api/reports",
     createReportRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use(
+    "/api",
+    createDiscussionRouter({ prisma, jwtSecret: resolvedJwtSecret })
+  );
+  app.use(
+    "/api",
+    createCoursePostRouter({ prisma, jwtSecret: resolvedJwtSecret })
   );
   app.use("/api/tags", createTagRouter(getPrisma));
   app.use(

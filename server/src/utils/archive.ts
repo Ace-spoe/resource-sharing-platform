@@ -282,6 +282,8 @@ export interface ResourceCourseRef {
 export interface ResourceUserRef {
   id: string;
   name: string;
+  isAlumnus?: boolean;
+  avatarConfig?: unknown;
 }
 
 export interface ResourceInput {
@@ -291,6 +293,7 @@ export interface ResourceInput {
   verifiedBy?: ResourceUserRef | null;
   publicId?: string | null;
   avgRating?: number | string | { toString(): string } | null;
+  _count?: { comments?: number };
   [key: string]: unknown;
 }
 
@@ -302,6 +305,7 @@ export function formatResource<T extends ResourceInput>(resource: T) {
     course,
     uploader,
     verifiedBy,
+    _count,
     ...rest
   } = resource;
 
@@ -327,9 +331,21 @@ export function formatResource<T extends ResourceInput>(resource: T) {
   return {
     ...rest,
     avgRating: Number(avgRating ?? 0),
+    ...(_count?.comments !== undefined ? { commentCount: _count.comments } : {}),
     tags: tags.map((rt) => rt.tag.name),
     course: formattedCourse,
-    uploader: uploader ? { id: uploader.id, name: uploader.name } : null,
+    uploader: uploader
+      ? {
+          id: uploader.id,
+          name: uploader.name,
+          ...(uploader.isAlumnus !== undefined
+            ? { isAlumnus: uploader.isAlumnus }
+            : {}),
+          ...(uploader.avatarConfig !== undefined
+            ? { avatarConfig: uploader.avatarConfig }
+            : {}),
+        }
+      : null,
     ...(verifiedBy !== undefined
       ? {
           verifiedBy: verifiedBy

@@ -1,4 +1,4 @@
-import { Download, Star, User } from "lucide-react";
+import { Download, MessageSquare, Star, User } from "lucide-react";
 import { Link } from "react-router-dom";
 import { getApiBaseUrl } from "../api/client";
 import type { StudyResource } from "../types/api";
@@ -8,6 +8,7 @@ import {
   formatResourceType,
   formatSemester,
 } from "../utils/archive";
+import { ArchAvatar } from "./ArchAvatar";
 import { CodePill, Tag, VerificationBadge } from "./ui";
 
 export type StudyResourceLike = StudyResource;
@@ -43,6 +44,9 @@ export function ResourceRow({
     typeof resource.ratingCount === "number" ? resource.ratingCount : 0;
   const averageRating = getAverageRating(resource);
   const hasRatings = ratingCount > 0 && averageRating !== null;
+  const commentCount =
+    typeof resource.commentCount === "number" ? resource.commentCount : 0;
+  const uploader = resource.uploader ?? resource.uploadedBy ?? null;
 
   const formattedSize = formatFileSize(resource.fileSize);
   const downloadUrl = `${getApiBaseUrl()}/api/resources/${encodeURIComponent(resource.id)}/download`;
@@ -161,6 +165,33 @@ export function ResourceRow({
                 <span>{resource.teacherName}</span>
               </span>
             ) : null}
+
+            {uploader && uploader.id && uploader.name ? (
+              <Link
+                to={`/profile/${uploader.id}`}
+                className="inline-flex items-center gap-1.5 rounded-md py-0.5 text-ink-secondary transition-colors hover:text-accent"
+              >
+                <ArchAvatar
+                  config={uploader.avatarConfig}
+                  size="sm"
+                  className="h-4 w-4 rounded-sm border-border"
+                />
+                <span className="max-w-28 truncate">{uploader.name}</span>
+              </Link>
+            ) : null}
+
+            <Link
+              to={`/resources/${resource.id}#discussion`}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs text-ink-muted transition-colors hover:bg-subtle hover:text-accent tabular-nums"
+              aria-label={`${commentCount} ${commentCount === 1 ? "comment" : "comments"} on ${resource.title}`}
+            >
+              <MessageSquare
+                className="h-3 w-3 shrink-0"
+                strokeWidth={1.6}
+                aria-hidden="true"
+              />
+              <span>{commentCount}</span>
+            </Link>
           </div>
         </div>
       </div>

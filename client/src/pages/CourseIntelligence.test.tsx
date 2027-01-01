@@ -232,7 +232,7 @@ describe("AskCoursePanel", () => {
     localStorage.clear();
   });
 
-  function renderAskPanel(onSwitchTab?: (tab: "archive" | "files" | "insights" | "ask") => void) {
+  function renderAskPanel(onSwitchTab?: (tab: "archive" | "posts" | "files" | "insights" | "ask") => void) {
     return render(
       <AuthProvider>
         <MemoryRouter>

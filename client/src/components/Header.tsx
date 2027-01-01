@@ -2,6 +2,7 @@ import { PanelLeft, PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { type RefObject } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { ArchAvatar } from "./ArchAvatar";
 import { BrandMark } from "./BrandMark";
 
 export interface HeaderProps {
@@ -39,7 +40,7 @@ const Header = ({
 
   return (
     <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-xs">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-3 px-4 sm:px-6">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {onOpenMobileSidebar ? (
             <button
@@ -121,9 +122,13 @@ const Header = ({
         <div className="hidden items-center gap-3 md:flex">
           {loading ? null : user ? (
             <>
-              <span className="max-w-44 truncate text-sm text-ink-secondary">
-                {user.name ?? user.email}
-              </span>
+              <Link
+                to={`/profile/${user.id}`}
+                className="inline-flex min-h-9 items-center gap-2 rounded-lg border border-transparent px-2 py-1 text-sm font-medium text-ink-secondary transition-colors duration-150 hover:border-border hover:bg-subtle hover:text-ink"
+              >
+                <ArchAvatar config={user.avatarConfig} size="sm" className="h-6 w-6 rounded-md" />
+                <span className="max-w-40 truncate">{user.name ?? user.email}</span>
+              </Link>
               <button
                 type="button"
                 onClick={logout}

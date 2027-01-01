@@ -78,6 +78,9 @@ export interface User {
   isAlumnus: boolean;
   hasPendingAlumniRequest?: boolean;
   graduationYear?: number | null;
+  bio?: string | null;
+  displayTag?: string | null;
+  avatarConfig?: AvatarConfig | null;
   moderatorScopes?: ModeratorScope[];
   createdAt?: string | null;
 }
@@ -120,10 +123,21 @@ export interface StudyResource {
   /** Optional alias while migrating legacy fixtures */
   averageRating?: number | string | null;
   ratingCount?: number;
+  commentCount?: number;
   tags?: Array<TagItem | string>;
-  uploader?: { id: string; name: string | null; isAlumnus?: boolean } | null;
+  uploader?: {
+    id: string;
+    name: string | null;
+    isAlumnus?: boolean;
+    avatarConfig?: AvatarConfig | null;
+  } | null;
   /** Optional alias while migrating legacy fixtures */
-  uploadedBy?: { id: string; name: string | null; isAlumnus?: boolean } | null;
+  uploadedBy?: {
+    id: string;
+    name: string | null;
+    isAlumnus?: boolean;
+    avatarConfig?: AvatarConfig | null;
+  } | null;
   createdAt: string;
   updatedAt?: string;
 }
@@ -187,7 +201,11 @@ export interface AlumniRequest {
 
 export interface Report {
   id: string;
-  resourceId: string;
+  targetType?: ReportTargetType;
+  resourceId: string | null;
+  resourceCommentId?: string | null;
+  coursePostId?: string | null;
+  coursePostCommentId?: string | null;
   reporterId: string;
   reason: string;
   details?: string | null;
@@ -199,6 +217,42 @@ export interface Report {
     StudyResource,
     "id" | "title" | "courseId" | "verificationStatus" | "course"
   > | null;
+  resourceComment?: {
+    id: string;
+    body: string;
+    isRemoved: boolean;
+    resourceId: string;
+    resource?: {
+      id: string;
+      title: string;
+      courseId: string;
+      course?: CourseSummary;
+    } | null;
+    author?: { id: string; name: string } | null;
+  } | null;
+  coursePost?: {
+    id: string;
+    title: string;
+    body: string;
+    type: CoursePostType;
+    status: CoursePostStatus;
+    courseId: string;
+    course?: CourseSummary;
+    author?: { id: string; name: string } | null;
+  } | null;
+  coursePostComment?: {
+    id: string;
+    body: string;
+    isRemoved: boolean;
+    postId: string;
+    post?: {
+      id: string;
+      title: string;
+      courseId: string;
+      course?: CourseSummary;
+    } | null;
+    author?: { id: string; name: string } | null;
+  } | null;
   reporter?: Pick<User, "id" | "name" | "email"> | null;
   createdAt: string;
 }
@@ -338,5 +392,235 @@ export interface ModerationTopic {
     academicYear?: string | null;
     approved: boolean;
     resource?: { id: string; title: string };
+  }>;
+}
+
+/* ---------- CampArc v3 (R3: Community & Identity) ---------- */
+
+export type CommentTag = "general" | "clarification" | "errata" | "solution";
+
+export type CoursePostType =
+  | "clarification"
+  | "errata"
+  | "solution"
+  | "resource_request";
+
+export type CoursePostStatus = "open" | "answered" | "fulfilled" | "removed";
+
+export type ReportTargetType =
+  | "resource"
+  | "resource_comment"
+  | "course_post"
+  | "course_post_comment";
+
+export type BadgeId =
+  | "first_archive"
+  | "verified_contributor"
+  | "archive_pillar"
+  | "errata_spotter"
+  | "solution_sharer"
+  | "request_fulfiller"
+  | "trusted_helper"
+  | "course_steward";
+
+export type AvatarBackdrop =
+  | "paper"
+  | "stone"
+  | "teal_wash"
+  | "ochre_wash"
+  | "sage_grid"
+  | "ink_slate";
+
+export type AvatarCloakColor =
+  | "teal"
+  | "slate"
+  | "ochre"
+  | "forest"
+  | "burgundy"
+  | "midnight";
+
+export type AvatarEyes = "calm" | "dots" | "arch" | "glasses" | "focused";
+
+export type AvatarHeadwear =
+  | "none"
+  | "cap"
+  | "bookmark_band"
+  | "mortarboard"
+  | "quill_beret"
+  | "laurel_clip";
+
+export type AvatarProp =
+  | "none"
+  | "sheet"
+  | "pencil"
+  | "open_book"
+  | "lantern"
+  | "stamp"
+  | "key";
+
+export interface AvatarConfig {
+  backdrop: AvatarBackdrop;
+  cloakColor: AvatarCloakColor;
+  eyes: AvatarEyes;
+  headwear: AvatarHeadwear;
+  prop: AvatarProp;
+  pin: "none" | BadgeId;
+}
+
+export interface PublicAuthor {
+  id: string;
+  name: string;
+  role: Role;
+  isAlumnus: boolean;
+  graduationYear?: number | null;
+  displayTag?: string | null;
+  avatarConfig: AvatarConfig;
+}
+
+export interface ResourceComment {
+  id: string;
+  resourceId: string;
+  parentId: string | null;
+  pageNo: number | null;
+  body: string;
+  tag: CommentTag;
+  upvotesCount: number;
+  isAcceptedSolution: boolean;
+  isRemoved: boolean;
+  viewerHasVoted: boolean;
+  author: PublicAuthor | null;
+  createdAt: string;
+  updatedAt: string;
+  replies: ResourceComment[];
+}
+
+export interface ResourceCommentsResponse {
+  resourceId: string;
+  sort: "top" | "new";
+  totalCount: number;
+  comments: ResourceComment[];
+}
+
+export interface CoursePostResourceRef {
+  id: string;
+  title: string;
+  resourceType: ResourceType;
+  academicYear?: string | null;
+  semester?: Semester | null;
+  examType?: ExamType | null;
+  verificationStatus: VerificationStatus;
+}
+
+export interface CoursePost {
+  id: string;
+  courseId: string;
+  course?: CourseSummary;
+  type: CoursePostType;
+  title: string;
+  body: string;
+  linkedResourceId?: string | null;
+  linkedResource?: CoursePostResourceRef | null;
+  linkedPageNo?: number | null;
+  requestedAcademicYear?: string | null;
+  requestedSemester?: Semester | null;
+  requestedExamType?: ExamType | null;
+  fulfilledByResourceId?: string | null;
+  fulfilledByResource?: CoursePostResourceRef | null;
+  status: CoursePostStatus;
+  upvotesCount: number;
+  commentsCount: number;
+  viewerHasVoted: boolean;
+  author: PublicAuthor;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CoursePostComment {
+  id: string;
+  postId: string;
+  parentId: string | null;
+  body: string;
+  upvotesCount: number;
+  isRemoved: boolean;
+  viewerHasVoted: boolean;
+  author: PublicAuthor | null;
+  createdAt: string;
+  updatedAt: string;
+  replies: CoursePostComment[];
+}
+
+export interface CoursePostDetail extends CoursePost {
+  comments: CoursePostComment[];
+}
+
+export interface CourseContributor {
+  user: PublicAuthor;
+  verifiedUploads: number;
+  totalUploads: number;
+}
+
+export interface BadgeInfo {
+  id: BadgeId;
+  name: string;
+  description: string;
+  criteria: string;
+  icon: string;
+  sortOrder: number;
+  earned: boolean;
+  awardedAt: string | null;
+}
+
+export interface ContributorProfileResponse {
+  user: PublicAuthor & {
+    bio?: string | null;
+    createdAt?: string | null;
+  };
+  stats: {
+    verifiedUploads: number;
+    totalUploads: number;
+    helpfulSolutions: number;
+    requestsFulfilled: number;
+    totalUpvotes: number;
+  };
+  badges: BadgeInfo[];
+  resources: Array<{
+    id: string;
+    title: string;
+    resourceType: ResourceType;
+    academicYear?: string | null;
+    semester?: Semester | null;
+    examType?: ExamType | null;
+    verificationStatus: VerificationStatus;
+    avgRating: number;
+    ratingCount: number;
+    commentCount: number;
+    course: CourseSummary;
+    createdAt: string;
+  }>;
+  posts: Array<{
+    id: string;
+    courseId: string;
+    type: CoursePostType;
+    title: string;
+    status: CoursePostStatus;
+    upvotesCount: number;
+    commentsCount: number;
+    createdAt: string;
+    course: CourseSummary;
+  }>;
+  comments: Array<{
+    id: string;
+    resourceId: string;
+    pageNo: number | null;
+    body: string;
+    tag: CommentTag;
+    upvotesCount: number;
+    isAcceptedSolution: boolean;
+    createdAt: string;
+    resource: {
+      id: string;
+      title: string;
+      course: CourseSummary;
+    };
   }>;
 }

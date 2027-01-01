@@ -2,6 +2,7 @@ import { createAiAdapterFromEnv } from "./adapters/ai";
 import { createApp } from "./app";
 import { env } from "./config/env";
 import { getDefaultPrisma } from "./db/prisma";
+import { seedBadges } from "./services/badges";
 import { extractTopicsForResource } from "./services/examInsights";
 import {
   embedResourceChunks,
@@ -12,6 +13,11 @@ import { startJobWorker } from "./services/jobQueue";
 async function start(): Promise<void> {
   const prisma = getDefaultPrisma();
   await prisma.$connect();
+  try {
+    await seedBadges(prisma);
+  } catch (badgeSeedError) {
+    console.error("Failed to seed archival badges:", badgeSeedError);
+  }
 
   const ai = createAiAdapterFromEnv();
   const app = createApp({ prisma, ai });

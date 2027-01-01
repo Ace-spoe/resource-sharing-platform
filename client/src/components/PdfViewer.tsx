@@ -354,6 +354,7 @@ export function PdfViewer({
         kind === "pdf" ? (
           <div className="bg-subtle">
             <iframe
+              key={previewUrl}
               title={`Preview of ${title}`}
               src={previewUrl}
               loading="lazy"

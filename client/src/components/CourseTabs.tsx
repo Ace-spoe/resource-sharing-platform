@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent } from "react";
 
-export type CourseTabId = "archive" | "files" | "insights" | "ask";
+export type CourseTabId = "archive" | "posts" | "files" | "insights" | "ask";
 
 export interface CourseTabDefinition {
   id: CourseTabId;
@@ -9,6 +9,7 @@ export interface CourseTabDefinition {
 
 const COURSE_TABS: ReadonlyArray<CourseTabDefinition> = [
   { id: "archive", label: "Archive" },
+  { id: "posts", label: "Q&A & Requests" },
   { id: "files", label: "Search in Files" },
   { id: "insights", label: "Insights" },
   { id: "ask", label: "Ask this Course" },

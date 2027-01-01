@@ -1,12 +1,15 @@
 import {
   BookOpen,
   Building2,
+  ChevronDown,
+  ChevronRight,
   Pin,
   PinOff,
   Search,
   ShieldCheck,
   SlidersHorizontal,
   Upload,
+  UserRound,
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
@@ -15,6 +18,7 @@ import { apiClient } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import type { ApiEnvelope, Course, Department } from "../types/api";
 import { usePinnedCourses } from "../utils/pinnedCourses";
+import { ArchAvatar } from "./ArchAvatar";
 
 type DepartmentItem = Department & { slug?: string };
 
@@ -53,6 +57,8 @@ export function Sidebar({
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
   const [catalogLoaded, setCatalogLoaded] = useState(false);
+  const [departmentsOpen, setDepartmentsOpen] = useState(true);
+  const [coursesOpen, setCoursesOpen] = useState(true);
 
   const mobileCloseBtnRef = useRef<HTMLButtonElement | null>(null);
   const wasMobileOpenRef = useRef(false);
@@ -176,7 +182,7 @@ export function Sidebar({
 
   function renderSidebarContent(isMobile: boolean) {
     return (
-      <div className="flex h-full flex-col gap-5 overflow-y-auto px-3 py-4">
+      <div className="quiet-scroll flex h-full flex-col gap-5 overflow-y-auto px-3 py-4">
         <nav aria-label={isMobile ? "Mobile archive navigation" : "Archive navigation"} className="space-y-0.5">
           <NavLink
             to="/courses"
@@ -208,6 +214,17 @@ export function Sidebar({
             <Upload className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
             <span>Upload</span>
           </Link>
+
+          {user ? (
+            <NavLink
+              to={`/profile/${user.id}`}
+              onClick={isMobile ? onCloseMobile : undefined}
+              className={({ isActive }) => quickNavClass(isActive)}
+            >
+              <UserRound className="h-4 w-4 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+              <span>My profile</span>
+            </NavLink>
+          ) : null}
 
           {isModerator ? (
             <NavLink
@@ -277,113 +294,137 @@ export function Sidebar({
         ) : null}
 
         <section aria-label="Departments" className="space-y-1.5 border-t border-border pt-4">
-          <h2 className="px-2.5 font-sans text-xs font-semibold text-ink-muted">
-            Departments
-          </h2>
-          {departments.length > 0 ? (
-            <ul className="space-y-0.5">
-              {departments.map((department) => {
-                const key = getDepartmentKey(department);
-                const isActive =
-                  location.pathname === "/courses" &&
-                  (activeDepartment === key ||
-                    activeDepartment === department.id);
+          <button
+            type="button"
+            onClick={() => setDepartmentsOpen((open) => !open)}
+            aria-expanded={departmentsOpen}
+            className="flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1 text-left font-sans text-xs font-semibold text-ink-muted transition-colors hover:bg-subtle hover:text-ink"
+          >
+            <span>Departments</span>
+            {departmentsOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
+          </button>
+          {departmentsOpen ? (
+            departments.length > 0 ? (
+              <ul className="space-y-0.5">
+                {departments.map((department) => {
+                  const key = getDepartmentKey(department);
+                  const isActive =
+                    location.pathname === "/courses" &&
+                    (activeDepartment === key ||
+                      activeDepartment === department.id);
 
-                return (
-                  <li key={department.id}>
-                    <Link
-                      to={`/courses?department=${encodeURIComponent(key)}`}
-                      onClick={isMobile ? onCloseMobile : undefined}
-                      className={[
-                        "flex min-h-11 items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-colors duration-150 lg:min-h-8",
-                        isActive
-                          ? "bg-accent-soft font-medium text-accent"
-                          : "text-ink-secondary hover:bg-subtle hover:text-ink",
-                      ].join(" ")}
-                    >
-                      <Building2
-                        className="h-3.5 w-3.5 shrink-0 text-ink-muted"
-                        strokeWidth={1.6}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate">{department.name}</span>
-                    </Link>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : catalogLoaded ? (
-            <p className="px-2.5 text-xs text-ink-muted">
-              No departments yet
-            </p>
+                  return (
+                    <li key={department.id}>
+                      <Link
+                        to={`/courses?department=${encodeURIComponent(key)}`}
+                        onClick={isMobile ? onCloseMobile : undefined}
+                        className={[
+                          "flex min-h-11 items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm transition-colors duration-150 lg:min-h-8",
+                          isActive
+                            ? "bg-accent-soft font-medium text-accent"
+                            : "text-ink-secondary hover:bg-subtle hover:text-ink",
+                        ].join(" ")}
+                      >
+                        <Building2
+                          className="h-3.5 w-3.5 shrink-0 text-ink-muted"
+                          strokeWidth={1.6}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{department.name}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : catalogLoaded ? (
+              <p className="px-2.5 text-xs text-ink-muted">
+                No departments yet
+              </p>
+            ) : null
           ) : null}
         </section>
 
         <section aria-label="Courses" className="space-y-1.5 border-t border-border pt-4">
-          <h2 className="px-2.5 font-sans text-xs font-semibold text-ink-muted">
-            Courses
-          </h2>
-          {courses.length > 0 ? (
-            <ul className="space-y-0.5">
-              {courses.map((course) => {
-                const isActiveCourse =
-                  location.pathname === `/courses/${course.id}`;
-                const pinned = isPinned(course.id);
+          <button
+            type="button"
+            onClick={() => setCoursesOpen((open) => !open)}
+            aria-expanded={coursesOpen}
+            className="flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1 text-left font-sans text-xs font-semibold text-ink-muted transition-colors hover:bg-subtle hover:text-ink"
+          >
+            <span>Courses</span>
+            {coursesOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" strokeWidth={1.6} aria-hidden="true" />
+            )}
+          </button>
+          {coursesOpen ? (
+            courses.length > 0 ? (
+              <ul className="space-y-0.5">
+                {courses.map((course) => {
+                  const isActiveCourse =
+                    location.pathname === `/courses/${course.id}`;
+                  const pinned = isPinned(course.id);
 
-                return (
-                  <li key={course.id} className="group flex items-center gap-1">
-                    <Link
-                      to={`/courses/${course.id}`}
-                      onClick={isMobile ? onCloseMobile : undefined}
-                      aria-current={isActiveCourse ? "page" : undefined}
-                      className={[
-                        "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors duration-150 lg:min-h-8",
-                        isActiveCourse
-                          ? "bg-accent-soft text-accent"
-                          : "text-ink-secondary hover:bg-subtle hover:text-ink",
-                      ].join(" ")}
-                    >
-                      <span
+                  return (
+                    <li key={course.id} className="group flex items-center gap-1">
+                      <Link
+                        to={`/courses/${course.id}`}
+                        onClick={isMobile ? onCloseMobile : undefined}
+                        aria-current={isActiveCourse ? "page" : undefined}
                         className={[
-                          "shrink-0 font-mono text-xs font-medium tabular-nums",
-                          isActiveCourse ? "text-accent" : "text-ink",
+                          "flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 transition-colors duration-150 lg:min-h-8",
+                          isActiveCourse
+                            ? "bg-accent-soft text-accent"
+                            : "text-ink-secondary hover:bg-subtle hover:text-ink",
                         ].join(" ")}
                       >
-                        {course.code}
-                      </span>
-                      <span className="truncate text-xs">{course.title}</span>
-                    </Link>
-                    <button
-                      type="button"
-                      onClick={() => togglePin(course.id)}
-                      aria-pressed={pinned}
-                      aria-label={
-                        pinned
-                          ? `Unpin ${course.code}`
-                          : `Pin ${course.code}`
-                      }
-                      className={[
-                        "inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors lg:h-7 lg:w-7",
-                        pinned
-                          ? "text-accent hover:bg-subtle"
-                          : "text-ink-muted opacity-100 hover:bg-subtle hover:text-ink lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100",
-                      ].join(" ")}
-                    >
-                      <Pin
+                        <span
+                          className={[
+                            "shrink-0 font-mono text-xs font-medium tabular-nums",
+                            isActiveCourse ? "text-accent" : "text-ink",
+                          ].join(" ")}
+                        >
+                          {course.code}
+                        </span>
+                        <span className="truncate text-xs">{course.title}</span>
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => togglePin(course.id)}
+                        aria-pressed={pinned}
+                        aria-label={
+                          pinned
+                            ? `Unpin ${course.code}`
+                            : `Pin ${course.code}`
+                        }
                         className={[
-                          "h-3.5 w-3.5",
-                          pinned ? "fill-accent/20" : "",
+                          "inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-lg transition-colors lg:h-7 lg:w-7",
+                          pinned
+                            ? "text-accent hover:bg-subtle"
+                            : "text-ink-muted opacity-100 hover:bg-subtle hover:text-ink lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100",
                         ].join(" ")}
-                        strokeWidth={1.6}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : catalogLoaded ? (
-            <p className="px-2.5 text-xs text-ink-muted">No courses yet</p>
+                      >
+                        <Pin
+                          className={[
+                            "h-3.5 w-3.5",
+                            pinned ? "fill-accent/20" : "",
+                          ].join(" ")}
+                          strokeWidth={1.6}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : catalogLoaded ? (
+              <p className="px-2.5 text-xs text-ink-muted">No courses yet</p>
+            ) : null
           ) : null}
         </section>
 
@@ -391,9 +432,14 @@ export function Sidebar({
           <div className="mt-auto border-t border-border pt-4 md:hidden">
             {authLoading ? null : user ? (
               <div className="space-y-2">
-                <p className="truncate px-2.5 text-sm text-ink-secondary">
-                  Signed in as {user.name ?? user.email}
-                </p>
+                <Link
+                  to={`/profile/${user.id}`}
+                  onClick={onCloseMobile}
+                  className="flex min-h-11 items-center gap-2.5 rounded-lg px-2.5 text-sm font-medium text-ink transition-colors hover:bg-subtle"
+                >
+                  <ArchAvatar config={user.avatarConfig} size="sm" />
+                  <span className="truncate">{user.name ?? user.email}</span>
+                </Link>
                 <button
                   type="button"
                   onClick={() => {
@@ -441,7 +487,7 @@ export function Sidebar({
             : "hidden w-[248px] shrink-0 border-r border-border bg-surface/70 lg:block"
         }
       >
-        <div className="sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
+        <div className="quiet-scroll sticky top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto">
           {renderSidebarContent(false)}
         </div>
       </aside>

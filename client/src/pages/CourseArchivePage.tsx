@@ -11,8 +11,10 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { apiClient, ApiError } from "../api/client";
 import { AskCoursePanel } from "../components/AskCoursePanel";
+import { CourseContextRail } from "../components/CourseContextRail";
 import { CourseFileSearchPanel } from "../components/CourseFileSearchPanel";
 import { CourseInsightsPanel } from "../components/CourseInsightsPanel";
+import { CoursePostsPanel } from "../components/CoursePostsPanel";
 import { CourseTabs, type CourseTabId } from "../components/CourseTabs";
 import ResourceRow, {
   type StudyResourceLike,
@@ -149,10 +151,36 @@ function getYearResourceCount(yearGroup: ArchiveApiYearGroup): number {
 
 const VALID_COURSE_TABS = new Set<CourseTabId>([
   "archive",
+  "posts",
   "files",
   "insights",
   "ask",
 ]);
+
+type ResourceSortMode = "top" | "new" | "discussed";
+
+function sortResources(
+  items: StudyResourceLike[],
+  mode: ResourceSortMode
+): StudyResourceLike[] {
+  const copy = [...items];
+  copy.sort((a, b) => {
+    if (mode === "discussed") {
+      const ca = typeof a.commentCount === "number" ? a.commentCount : 0;
+      const cb = typeof b.commentCount === "number" ? b.commentCount : 0;
+      if (cb !== ca) return cb - ca;
+    } else if (mode === "top") {
+      const ra = Number(a.avgRating ?? a.averageRating ?? 0);
+      const rb = Number(b.avgRating ?? b.averageRating ?? 0);
+      if (rb !== ra) return rb - ra;
+      const na = a.ratingCount ?? 0;
+      const nb = b.ratingCount ?? 0;
+      if (nb !== na) return nb - na;
+    }
+    return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+  });
+  return copy;
+}
 
 function parseCourseTab(raw: string | null): CourseTabId {
   if (raw && VALID_COURSE_TABS.has(raw as CourseTabId)) {
@@ -165,6 +193,7 @@ const CourseArchivePage = () => {
   const { id = "" } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
   const activeTab = parseCourseTab(searchParams.get("tab"));
+  const [sortMode, setSortMode] = useState<ResourceSortMode>("new");
 
   const handleTabChange = useCallback(
     (nextTab: CourseTabId) => {
@@ -173,6 +202,31 @@ const CourseArchivePage = () => {
         next.delete("tab");
       } else {
         next.set("tab", nextTab);
+      }
+      if (nextTab !== "posts") {
+        next.delete("compose");
+        next.delete("year");
+        next.delete("semester");
+        next.delete("examType");
+      }
+      setSearchParams(next);
+    },
+    [searchParams, setSearchParams]
+  );
+
+  const handleRequestMissingExam = useCallback(
+    (slot?: MissingExamSlot) => {
+      const next = new URLSearchParams(searchParams);
+      next.set("tab", "posts");
+      next.set("compose", "resource_request");
+      if (slot) {
+        next.set("year", slot.academicYear);
+        next.set("semester", slot.semester);
+        next.set("examType", slot.examType);
+      } else {
+        next.delete("year");
+        next.delete("semester");
+        next.delete("examType");
       }
       setSearchParams(next);
     },
@@ -403,7 +457,17 @@ const CourseArchivePage = () => {
         <CourseTabs activeTab={activeTab} onChange={handleTabChange} />
       </div>
 
-      {activeTab === "files" ? (
+      <div className="flex items-start gap-6">
+        <div className="min-w-0 flex-1">
+      {activeTab === "posts" ? (
+        <div
+          id="course-panel-posts"
+          role="tabpanel"
+          aria-labelledby="course-tab-posts"
+        >
+          <CoursePostsPanel courseId={course.id} courseCode={course.code} />
+        </div>
+      ) : activeTab === "files" ? (
         <div
           id="course-panel-files"
           role="tabpanel"
@@ -492,7 +556,7 @@ const CourseArchivePage = () => {
       <section aria-label="Filter course archive" className="space-y-3">
         <form
           onSubmit={handleFilterSubmit}
-          className="grid items-center gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+          className="grid items-center gap-3 rounded-xl border border-border bg-surface p-4 sm:grid-cols-[minmax(0,1.25fr)_minmax(10rem,1fr)_minmax(0,0.9fr)_auto]"
         >
           <div className="relative">
             <label htmlFor="archive-filter-search" className="sr-only">
@@ -529,10 +593,10 @@ const CourseArchivePage = () => {
               className={[
                 controlBaseClasses,
                 controlStateClasses(false),
-                "h-11 appearance-none cursor-pointer pr-10 text-sm",
+                "h-11 appearance-none cursor-pointer whitespace-nowrap truncate pr-10 text-sm",
               ].join(" ")}
             >
-              <option value="">All resource types</option>
+              <option value="">All types</option>
               {RESOURCE_TYPE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
@@ -581,6 +645,37 @@ const CourseArchivePage = () => {
             <p>{error.message}</p>
           </Banner>
         ) : null}
+
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs text-ink-muted">Sort papers</span>
+          <div
+            role="group"
+            aria-label="Sort archive resources"
+            className="inline-flex rounded-lg border border-border bg-surface p-0.5"
+          >
+            {(
+              [
+                ["top", "Top"],
+                ["new", "New"],
+                ["discussed", "Most discussed"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setSortMode(value)}
+                className={[
+                  "cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  sortMode === value
+                    ? "bg-accent-soft text-accent"
+                    : "text-ink-muted hover:text-ink",
+                ].join(" ")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       </section>
 
       {loading ? (
@@ -699,17 +794,26 @@ const CourseArchivePage = () => {
                                     />
                                     <span>{label} — not archived yet</span>
                                   </div>
-                                  <Link
-                                    to={uploadUrl}
-                                    className="inline-flex min-h-11 items-center justify-center gap-1.5 self-start rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent sm:min-h-8 sm:self-auto"
-                                  >
-                                    <Upload
-                                      className="h-3.5 w-3.5 shrink-0"
-                                      strokeWidth={1.6}
-                                      aria-hidden="true"
-                                    />
-                                    <span>Upload</span>
-                                  </Link>
+                                  <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRequestMissingExam(slot)}
+                                      className="inline-flex min-h-11 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-accent-border bg-accent-soft/50 px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:bg-accent-soft sm:min-h-8"
+                                    >
+                                      <span>Request this paper</span>
+                                    </button>
+                                    <Link
+                                      to={uploadUrl}
+                                      className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-border-strong bg-surface px-3 py-1.5 text-xs font-medium text-ink transition-colors hover:border-accent hover:text-accent sm:min-h-8"
+                                    >
+                                      <Upload
+                                        className="h-3.5 w-3.5 shrink-0"
+                                        strokeWidth={1.6}
+                                        aria-hidden="true"
+                                      />
+                                      <span>Upload</span>
+                                    </Link>
+                                  </div>
                                 </div>
                               );
                             }
@@ -728,7 +832,7 @@ const CourseArchivePage = () => {
                                   </span>
                                 </div>
                                 <div className="divide-y divide-border">
-                                  {entry.resources.map((resource) => (
+                                  {sortResources(entry.resources, sortMode).map((resource) => (
                                     <ResourceRow
                                       key={resource.id}
                                       resource={resource}
@@ -766,7 +870,7 @@ const CourseArchivePage = () => {
               </div>
               <div className="overflow-hidden rounded-xl border border-border bg-surface">
                 <div className="divide-y divide-border">
-                  {otherResources.map((resource) => (
+                  {sortResources(otherResources, sortMode).map((resource) => (
                     <ResourceRow
                       key={resource.id}
                       resource={resource}
@@ -789,6 +893,16 @@ const CourseArchivePage = () => {
       )}
         </div>
       )}
+        </div>
+
+        <CourseContextRail
+          courseId={course.id}
+          courseCode={course.code}
+          totalResources={totalResources}
+          missingExamsCount={missingExams.length}
+          onRequestExam={() => handleRequestMissingExam()}
+        />
+      </div>
     </div>
   );
 };

@@ -52,9 +52,12 @@ const ARCHIVE_RESOURCE_INCLUDE = {
       },
     },
   },
-  uploader: { select: { id: true, name: true } },
+  uploader: {
+    select: { id: true, name: true, isAlumnus: true, avatarConfig: true },
+  },
   verifiedBy: { select: { id: true, name: true } },
   tags: { select: { tag: { select: { name: true } } } },
+  _count: { select: { comments: { where: { isRemoved: false } } } },
 } as const;
 
 function getParamId(value: string | string[] | undefined): string {

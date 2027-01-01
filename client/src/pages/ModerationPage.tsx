@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   FileCheck2,
   Flag,
+  MessageSquareWarning,
   RefreshCw,
   ShieldAlert,
   ShieldOff,
@@ -20,6 +21,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { apiClient } from "../api/client";
+import { ModerationCommunityReportsTab } from "../components/ModerationCommunityReportsTab";
 import { ModerationIntelligenceTab } from "../components/ModerationIntelligenceTab";
 import {
   Banner,
@@ -49,6 +51,7 @@ import { formatFileSize } from "../utils/archive";
 type ModerationTab =
   | "unverified"
   | "reports"
+  | "community_reports"
   | "alumni"
   | "intelligence"
   | "taken_down";
@@ -160,6 +163,11 @@ const ModerationPage = () => {
           icon: Flag,
         },
         {
+          id: "community_reports" as const,
+          label: "Community reports",
+          icon: MessageSquareWarning,
+        },
+        {
           id: "alumni" as const,
           label: "Alumni requests",
           icon: UserCheck,
@@ -184,6 +192,7 @@ const ModerationPage = () => {
 
   const [activeTab, setActiveTab] = useState<ModerationTab>("unverified");
   const [intelligenceRefreshKey, setIntelligenceRefreshKey] = useState(0);
+  const [communityRefreshKey, setCommunityRefreshKey] = useState(0);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const [queueScopes, setQueueScopes] = useState<ModeratorScope[]>([]);
@@ -222,7 +231,7 @@ const ModerationPage = () => {
 
   const loadTabData = useCallback(
     async (tab: ModerationTab) => {
-      if (!canAccess || tab === "intelligence") return;
+      if (!canAccess || tab === "intelligence" || tab === "community_reports") return;
       setLoadingTab(true);
       setTabError(null);
 
@@ -267,7 +276,7 @@ const ModerationPage = () => {
   );
 
   useEffect(() => {
-    if (authLoading || !canAccess || activeTab === "intelligence") return;
+    if (authLoading || !canAccess || activeTab === "intelligence" || activeTab === "community_reports") return;
     void loadTabData(activeTab);
   }, [authLoading, canAccess, activeTab, loadTabData]);
 
@@ -583,11 +592,13 @@ const ModerationPage = () => {
             onClick={() => {
               if (activeTab === "intelligence") {
                 setIntelligenceRefreshKey((n) => n + 1);
+              } else if (activeTab === "community_reports") {
+                setCommunityRefreshKey((n) => n + 1);
               } else {
                 void loadTabData(activeTab);
               }
             }}
-            disabled={activeTab !== "intelligence" && loadingTab}
+            disabled={activeTab !== "intelligence" && activeTab !== "community_reports" && loadingTab}
             className="self-start"
           >
             <RefreshCw
@@ -680,7 +691,7 @@ const ModerationPage = () => {
         })}
       </div>
 
-      {activeTab !== "intelligence" && tabError ? (
+      {activeTab !== "intelligence" && activeTab !== "community_reports" && tabError ? (
         <Banner
           tone="error"
           role="alert"
@@ -709,6 +720,10 @@ const ModerationPage = () => {
             refreshKey={intelligenceRefreshKey}
             onNotice={setNotice}
           />
+        ) : activeTab === "community_reports" ? (
+          <div className="p-5 sm:p-6">
+            <ModerationCommunityReportsTab refreshKey={communityRefreshKey} />
+          </div>
         ) : loadingTab ? (
           <div className="space-y-4 p-6">
             <Skeleton className="h-5 w-1/3" />
@@ -1032,13 +1047,14 @@ const ModerationPage = () => {
                             variant="danger"
                             size="sm"
                             disabled={busyKey === `takedown:${report.resourceId}`}
-                            onClick={() =>
+                            onClick={() => {
+                              if (!report.resourceId) return;
                               void handleConfirmTakedown(
                                 report.resourceId,
                                 resource?.title ?? "Study Resource",
                                 "reports"
-                              )
-                            }
+                              );
+                            }}
                           >
                             {busyKey === `takedown:${report.resourceId}`
                               ? "Taking down..."

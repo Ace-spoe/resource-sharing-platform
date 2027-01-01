@@ -10,7 +10,10 @@ import SignupPage from "./pages/SignupPage";
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const AlumniRequestPage = lazy(() => import("./pages/AlumniRequestPage"));
 const CourseArchivePage = lazy(() => import("./pages/CourseArchivePage"));
+const CoursePostDetailPage = lazy(() => import("./pages/CoursePostDetailPage"));
 const ModerationPage = lazy(() => import("./pages/ModerationPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const ProfileSettingsPage = lazy(() => import("./pages/ProfileSettingsPage"));
 const ResourceDetailPage = lazy(() => import("./pages/ResourceDetailPage"));
 const SearchPage = lazy(() => import("./pages/SearchPage"));
 const UploadResourcePage = lazy(() => import("./pages/UploadResourcePage"));
@@ -32,6 +35,9 @@ function App() {
               <Route path="/" element={<Navigate to="/courses" replace />} />
               <Route path="/courses" element={<CoursesPage />} />
               <Route path="/courses/:id" element={<CourseArchivePage />} />
+              <Route path="/posts/:id" element={<CoursePostDetailPage />} />
+              <Route path="/profile/:id" element={<ProfilePage />} />
+              <Route path="/settings/profile" element={<ProfileSettingsPage />} />
               <Route path="/search" element={<SearchPage />} />
               <Route path="/resources/:id" element={<ResourceDetailPage />} />
               <Route path="/upload" element={<UploadResourcePage />} />

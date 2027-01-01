@@ -496,7 +496,10 @@ export function CoursePostsPanel({
               type="search"
               aria-label="Search course posts"
               value={searchDraft}
-              onChange={(e) => setSearchDraft(e.target.value)}
+              onChange={(e) => {
+                setSearchDraft(e.target.value);
+                if (e.target.value === "") setQuery("");
+              }}
               placeholder="Search posts"
               className={[
                 controlBaseClasses,

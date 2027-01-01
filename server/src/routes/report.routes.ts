@@ -242,13 +242,26 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
         statusFilter = rawStatus;
       }
 
+      const rawTargetType =
+        typeof req.query.targetType === "string"
+          ? req.query.targetType.trim()
+          : "resource";
+      const targetFilter =
+        rawTargetType === "all"
+          ? {}
+          : rawTargetType === "community"
+          ? { targetType: { not: "resource" } }
+          : { targetType: rawTargetType };
+
       const isAdmin = req.user.role === "admin";
       const where = isAdmin
-        ? statusFilter
-          ? { status: statusFilter }
-          : {}
+        ? {
+            ...(statusFilter ? { status: statusFilter } : {}),
+            ...targetFilter,
+          }
         : {
             ...(statusFilter ? { status: statusFilter } : {}),
+            ...targetFilter,
             resource: buildScopedResourceWhere(
               await getModeratorScopes(prisma, req.user.id)
             ),

@@ -12,6 +12,7 @@ import {
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ApiError, apiClient, getApiBaseUrl } from "../api/client";
+import { CommentThread } from "../components/CommentThread";
 import {
   EditResourceDialog,
   type EditableResource,
@@ -112,7 +113,7 @@ function hasModeratorScopeForResource(
 export function ResourceDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { user, isVerified, isAdmin } = useAuth();
 
   const rawPageParam = searchParams.get("page")?.trim() ?? "";
@@ -926,6 +927,25 @@ export function ResourceDetailPage() {
           initialAverageRating={resource.avgRating ?? resource.averageRating ?? 0}
           initialRatingCount={resource.ratingCount ?? 0}
           onSummaryChange={handleRatingSummaryChange}
+        />
+      ) : null}
+
+      {resource.verificationStatus !== "taken_down" ? (
+        <CommentThread
+          resourceId={resource.id}
+          resourceUploaderId={resource.uploader?.id ?? resource.uploadedBy?.id ?? null}
+          pageCount={resource.pageCount}
+          onJumpToPage={(pageNo) => {
+            const next = new URLSearchParams(searchParams);
+            next.set("page", String(pageNo));
+            setSearchParams(next, { replace: true });
+            const viewer = document.querySelector("iframe, [aria-label*='PDF']");
+            if (viewer instanceof HTMLElement) {
+              viewer.scrollIntoView({ behavior: "smooth", block: "start" });
+            } else {
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }
+          }}
         />
       ) : null}
 

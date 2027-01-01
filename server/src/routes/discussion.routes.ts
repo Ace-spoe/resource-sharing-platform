@@ -370,15 +370,11 @@ export function createDiscussionRouter(deps: DiscussionRouterDeps): Router {
 
         const userId = req.user.id;
         const result = await prisma.$transaction(async (tx) => {
-          const existing = await tx.resourceCommentVote.findUnique({
-            where: { commentId_userId: { commentId, userId } },
-            select: { id: true },
+          const removed = await tx.resourceCommentVote.deleteMany({
+            where: { commentId, userId },
           });
 
-          if (existing) {
-            await tx.resourceCommentVote.delete({
-              where: { id: existing.id },
-            });
+          if (removed.count > 0) {
             const updated = await tx.resourceComment.update({
               where: { id: commentId },
               data: { upvotesCount: { decrement: 1 } },
@@ -395,9 +391,17 @@ export function createDiscussionRouter(deps: DiscussionRouterDeps): Router {
             return { voted: false, upvotesCount: updated.upvotesCount };
           }
 
-          await tx.resourceCommentVote.create({
-            data: { commentId, userId },
+          const inserted = await tx.resourceCommentVote.createMany({
+            data: [{ commentId, userId }],
+            skipDuplicates: true,
           });
+          if (inserted.count === 0) {
+            const current = await tx.resourceComment.findUnique({
+              where: { id: commentId },
+              select: { upvotesCount: true },
+            });
+            return { voted: true, upvotesCount: current?.upvotesCount ?? 0 };
+          }
           const updated = await tx.resourceComment.update({
             where: { id: commentId },
             data: { upvotesCount: { increment: 1 } },
@@ -516,10 +520,15 @@ export function createDiscussionRouter(deps: DiscussionRouterDeps): Router {
           authorId: true,
           resourceId: true,
           isRemoved: true,
+          resource: { select: { verificationStatus: true } },
         },
       });
 
-      if (!comment || comment.isRemoved) {
+      if (
+        !comment ||
+        comment.isRemoved ||
+        comment.resource.verificationStatus === "taken_down"
+      ) {
         res.status(404).json({ success: false, message: "Comment not found" });
         return;
       }

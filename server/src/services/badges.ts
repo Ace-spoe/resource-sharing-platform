@@ -186,7 +186,7 @@ export async function evaluateAndAwardBadges(
     if (!metrics) return [];
 
     const earned = computeEarnedBadgeIds(metrics);
-    if (earned.length === 0) return [];
+    const earnedSet = new Set<string>(earned);
 
     const existing = await prisma.userBadge.findMany({
       where: { userId },
@@ -194,11 +194,19 @@ export async function evaluateAndAwardBadges(
     });
     const existingSet = new Set(existing.map((row) => row.badgeId));
     const toAward = earned.filter((badgeId) => !existingSet.has(badgeId));
+    const toRevoke = [...existingSet].filter(
+      (badgeId) => !earnedSet.has(badgeId)
+    );
 
     if (toAward.length > 0) {
       await prisma.userBadge.createMany({
         data: toAward.map((badgeId) => ({ userId, badgeId })),
         skipDuplicates: true,
+      });
+    }
+    if (toRevoke.length > 0) {
+      await prisma.userBadge.deleteMany({
+        where: { userId, badgeId: { in: toRevoke } },
       });
     }
 

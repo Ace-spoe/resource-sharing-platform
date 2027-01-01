@@ -242,10 +242,26 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
         statusFilter = rawStatus;
       }
 
+      const VALID_TARGET_FILTERS = new Set([
+        "resource",
+        "community",
+        "all",
+        "resource_comment",
+        "course_post",
+        "course_post_comment",
+      ]);
       const rawTargetType =
         typeof req.query.targetType === "string"
           ? req.query.targetType.trim()
           : "resource";
+      if (!VALID_TARGET_FILTERS.has(rawTargetType)) {
+        res.status(400).json({
+          success: false,
+          message:
+            "targetType must be one of: resource, community, all, resource_comment, course_post, course_post_comment",
+        });
+        return;
+      }
       const targetFilter =
         rawTargetType === "all"
           ? {}
@@ -254,18 +270,61 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
           : { targetType: rawTargetType };
 
       const isAdmin = req.user.role === "admin";
-      const where = isAdmin
-        ? {
+      let where: Record<string, unknown>;
+      if (isAdmin) {
+        where = {
+          ...(statusFilter ? { status: statusFilter } : {}),
+          ...targetFilter,
+        };
+      } else {
+        const scopes = await getModeratorScopes(prisma, req.user.id);
+        const scopedResource = buildScopedResourceWhere(scopes);
+        const scopedCourse =
+          scopes.courseIds.length > 0 || scopes.departmentIds.length > 0
+            ? {
+                OR: [
+                  ...(scopes.courseIds.length > 0
+                    ? [{ courseId: { in: scopes.courseIds } }]
+                    : []),
+                  ...(scopes.departmentIds.length > 0
+                    ? [
+                        {
+                          course: {
+                            departments: {
+                              some: {
+                                departmentId: { in: scopes.departmentIds },
+                              },
+                            },
+                          },
+                        },
+                      ]
+                    : []),
+                ],
+              }
+            : { id: { in: [] as string[] } };
+
+        if (rawTargetType === "resource") {
+          where = {
             ...(statusFilter ? { status: statusFilter } : {}),
-            ...targetFilter,
-          }
-        : {
-            ...(statusFilter ? { status: statusFilter } : {}),
-            ...targetFilter,
-            resource: buildScopedResourceWhere(
-              await getModeratorScopes(prisma, req.user.id)
-            ),
+            targetType: "resource",
+            resource: scopedResource,
           };
+        } else {
+          where = {
+            ...(statusFilter ? { status: statusFilter } : {}),
+            ...targetFilter,
+            OR: [
+              { targetType: "resource", resource: scopedResource },
+              { targetType: "resource_comment", resource: scopedResource },
+              { targetType: "course_post", coursePost: scopedCourse },
+              {
+                targetType: "course_post_comment",
+                coursePostComment: { post: scopedCourse },
+              },
+            ],
+          };
+        }
+      }
 
       const reports = await prisma.report.findMany({
         where,
@@ -362,14 +421,15 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
       }
 
       let allowed = false;
-      if (existing.targetType === "resource" && existing.resourceId) {
+      const targetType = existing.targetType ?? "resource";
+      if (targetType === "resource" && existing.resourceId) {
         ({ allowed } = await canModerateResource(
           prisma,
           req.user,
           existing.resourceId
         ));
       } else if (
-        existing.targetType === "resource_comment" &&
+        targetType === "resource_comment" &&
         existing.resourceId
       ) {
         ({ allowed } = await canModerateResource(
@@ -377,14 +437,14 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
           req.user,
           existing.resourceId
         ));
-      } else if (existing.targetType === "course_post" && existing.coursePost) {
+      } else if (targetType === "course_post" && existing.coursePost) {
         allowed = await canModerateCourse(
           prisma,
           req.user,
           existing.coursePost.courseId
         );
       } else if (
-        existing.targetType === "course_post_comment" &&
+        targetType === "course_post_comment" &&
         existing.coursePostComment
       ) {
         allowed = await canModerateCourse(
@@ -410,72 +470,93 @@ export function createReportRouter(deps: ReportRouterDeps): Router {
         return;
       }
 
-      if (status === "resolved" && removeTarget === true) {
-        if (
-          existing.targetType === "resource_comment" &&
-          existing.resourceCommentId
-        ) {
-          await prisma.resourceComment.update({
-            where: { id: existing.resourceCommentId },
-            data: {
-              isRemoved: true,
-              removedReason: cleanNote ?? "Removed by moderator",
-              removedById: req.user.id,
-              removedAt: new Date(),
-            },
-          });
-        } else if (
-          existing.targetType === "course_post" &&
-          existing.coursePostId
-        ) {
-          await prisma.coursePost.update({
-            where: { id: existing.coursePostId },
-            data: { status: "removed" },
-          });
-        } else if (
-          existing.targetType === "course_post_comment" &&
-          existing.coursePostCommentId &&
-          existing.coursePostComment
-        ) {
-          await prisma.$transaction(async (tx) => {
-            await tx.coursePostComment.update({
-              where: { id: existing.coursePostCommentId! },
-              data: {
-                isRemoved: true,
-                removedReason: cleanNote ?? "Removed by moderator",
-                removedById: req.user!.id,
-                removedAt: new Date(),
-              },
-            });
-            const post = await tx.coursePost.update({
-              where: { id: existing.coursePostComment!.postId },
-              data: { commentsCount: { decrement: 1 } },
-              select: { commentsCount: true },
-            });
-            if (post.commentsCount < 0) {
-              await tx.coursePost.update({
-                where: { id: existing.coursePostComment!.postId },
-                data: { commentsCount: 0 },
-              });
-            }
-          });
-        }
-      }
+      const txResult =
+        typeof (prisma as { $transaction?: unknown }).$transaction ===
+        "function"
+          ? await prisma.$transaction(async (tx) => {
+              if (status === "resolved" && removeTarget === true) {
+                if (
+                  targetType === "resource_comment" &&
+                  existing.resourceCommentId
+                ) {
+                  await tx.resourceComment.updateMany({
+                    where: { id: existing.resourceCommentId, isRemoved: false },
+                    data: {
+                      isRemoved: true,
+                      removedReason: cleanNote ?? "Removed by moderator",
+                      removedById: req.user!.id,
+                      removedAt: new Date(),
+                    },
+                  });
+                } else if (
+                  targetType === "course_post" &&
+                  existing.coursePostId
+                ) {
+                  await tx.coursePost.updateMany({
+                    where: {
+                      id: existing.coursePostId,
+                      status: { not: "removed" },
+                    },
+                    data: { status: "removed" },
+                  });
+                } else if (
+                  targetType === "course_post_comment" &&
+                  existing.coursePostCommentId &&
+                  existing.coursePostComment
+                ) {
+                  const marked = await tx.coursePostComment.updateMany({
+                    where: {
+                      id: existing.coursePostCommentId,
+                      isRemoved: false,
+                    },
+                    data: {
+                      isRemoved: true,
+                      removedReason: cleanNote ?? "Removed by moderator",
+                      removedById: req.user!.id,
+                      removedAt: new Date(),
+                    },
+                  });
+                  if (marked.count > 0) {
+                    const post = await tx.coursePost.update({
+                      where: { id: existing.coursePostComment.postId },
+                      data: { commentsCount: { decrement: 1 } },
+                      select: { commentsCount: true },
+                    });
+                    if (post.commentsCount < 0) {
+                      await tx.coursePost.update({
+                        where: { id: existing.coursePostComment.postId },
+                        data: { commentsCount: 0 },
+                      });
+                    }
+                  }
+                }
+              }
 
-      const updated = await prisma.report.update({
-        where: { id },
-        data: {
-          status,
-          resolutionNote: cleanNote,
-          resolvedById: req.user.id,
-          resolvedAt: new Date(),
-        },
-        include: reportInclude,
-      });
+              return tx.report.update({
+                where: { id },
+                data: {
+                  status,
+                  resolutionNote: cleanNote,
+                  resolvedById: req.user!.id,
+                  resolvedAt: new Date(),
+                },
+                include: reportInclude,
+              });
+            })
+          : await prisma.report.update({
+              where: { id },
+              data: {
+                status,
+                resolutionNote: cleanNote,
+                resolvedById: req.user.id,
+                resolvedAt: new Date(),
+              },
+              include: reportInclude,
+            });
 
       res.json({
         success: true,
-        data: updated,
+        data: txResult,
       });
     } catch (error) {
       next(error);

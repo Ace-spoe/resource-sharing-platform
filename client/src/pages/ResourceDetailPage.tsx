@@ -939,7 +939,7 @@ export function ResourceDetailPage() {
             const next = new URLSearchParams(searchParams);
             next.set("page", String(pageNo));
             setSearchParams(next, { replace: true });
-            const viewer = document.querySelector("iframe, [aria-label*='PDF']");
+            const viewer = document.querySelector("[aria-label='Document preview']");
             if (viewer instanceof HTMLElement) {
               viewer.scrollIntoView({ behavior: "smooth", block: "start" });
             } else {

@@ -112,8 +112,49 @@ export function CoursePostsPanel({
   const [reqExamType, setReqExamType] = useState<ExamType | "">(
     (searchParams.get("examType") as ExamType | null) ?? ""
   );
+  const [linkedResourceId, setLinkedResourceId] = useState("");
+  const [linkedPageNo, setLinkedPageNo] = useState("");
+  const [courseResourceOptions, setCourseResourceOptions] = useState<
+    Array<{ id: string; title: string }>
+  >([]);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showCompose || courseResourceOptions.length > 0) return;
+    let cancelled = false;
+    void apiClient<
+      ApiEnvelope<{
+        years: Array<{
+          semesters: Array<{
+            examGroups: Array<{ resources: Array<{ id: string; title: string }> }>;
+          }>;
+        }>;
+      }>
+    >(`/courses/${encodeURIComponent(courseId)}/archive`, {
+      suppressSlowBanner: true,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const list: Array<{ id: string; title: string }> = [];
+        for (const y of res.data?.years ?? []) {
+          for (const s of y.semesters ?? []) {
+            for (const g of s.examGroups ?? []) {
+              for (const r of g.resources ?? []) {
+                list.push({ id: r.id, title: r.title });
+              }
+            }
+          }
+        }
+        setCourseResourceOptions(list);
+      })
+      .catch(() => {
+        // Optional dropdown; keep compose form usable.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showCompose, courseId, courseResourceOptions.length]);
 
   useEffect(() => {
     if (composeParam === "resource_request") {
@@ -196,7 +237,13 @@ export function CoursePostsPanel({
                   requestedSemester: reqSemester || null,
                   requestedExamType: reqExamType || null,
                 }
-              : {}),
+              : {
+                  linkedResourceId: linkedResourceId || null,
+                  linkedPageNo:
+                    linkedResourceId && linkedPageNo.trim()
+                      ? Number(linkedPageNo.trim())
+                      : null,
+                }),
           }),
         }
       );
@@ -206,6 +253,8 @@ export function CoursePostsPanel({
       setReqYear("");
       setReqSemester("");
       setReqExamType("");
+      setLinkedResourceId("");
+      setLinkedPageNo("");
       setShowCompose(false);
       clearComposeParams();
     } catch (err) {
@@ -402,7 +451,58 @@ export function CoursePostsPanel({
                 </select>
               </div>
             </div>
-          ) : null}
+          ) : (
+            <div className="grid gap-3 rounded-lg border border-border bg-subtle/50 p-3 sm:grid-cols-[minmax(0,1fr)_9rem]">
+              <div>
+                <label
+                  htmlFor="linked-resource"
+                  className="mb-1 block text-xs font-medium text-ink-secondary"
+                >
+                  Linked Study Resource (optional)
+                </label>
+                <select
+                  id="linked-resource"
+                  value={linkedResourceId}
+                  onChange={(e) => setLinkedResourceId(e.target.value)}
+                  className={[
+                    controlBaseClasses,
+                    controlStateClasses(false),
+                    "h-11 appearance-none cursor-pointer bg-surface text-sm",
+                  ].join(" ")}
+                >
+                  <option value="">None</option>
+                  {courseResourceOptions.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label
+                  htmlFor="linked-page"
+                  className="mb-1 block text-xs font-medium text-ink-secondary"
+                >
+                  Page # (optional)
+                </label>
+                <input
+                  id="linked-page"
+                  type="number"
+                  min={1}
+                  max={2000}
+                  disabled={!linkedResourceId}
+                  value={linkedPageNo}
+                  onChange={(e) => setLinkedPageNo(e.target.value)}
+                  placeholder="e.g. 2"
+                  className={[
+                    controlBaseClasses,
+                    controlStateClasses(false),
+                    "h-11 bg-surface font-mono text-sm disabled:opacity-55",
+                  ].join(" ")}
+                />
+              </div>
+            </div>
+          )}
 
           <div>
             <label

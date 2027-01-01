@@ -134,6 +134,12 @@ export function ModerationCommunityReportsTab({
               ? `/posts/${report.coursePostComment.postId}`
               : null;
 
+            const authorName =
+              report.resourceComment?.author?.name ??
+              report.coursePost?.author?.name ??
+              report.coursePostComment?.author?.name ??
+              null;
+
             return (
               <article
                 key={report.id}
@@ -159,9 +165,22 @@ export function ModerationCommunityReportsTab({
                   ) : null}
                 </div>
 
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
+                  {report.reporter?.name ? (
+                    <span>Reported by {report.reporter.name}</span>
+                  ) : null}
+                  {authorName ? <span>Author: {authorName}</span> : null}
+                </div>
+
                 <blockquote className="rounded-lg border-l-2 border-border-strong bg-subtle/50 px-3 py-2 text-sm text-ink-secondary">
                   {snippet}
                 </blockquote>
+
+                {report.details ? (
+                  <p className="text-xs text-ink-secondary">
+                    Details: {report.details}
+                  </p>
+                ) : null}
 
                 <TextAreaField
                   label="Resolution note (optional)"
@@ -187,6 +206,15 @@ export function ModerationCommunityReportsTab({
                   <Button
                     type="button"
                     variant="secondary"
+                    size="sm"
+                    disabled={busyId === report.id}
+                    onClick={() => void handleResolve(report.id, "resolved", false)}
+                  >
+                    Resolve (keep item)
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
                     size="sm"
                     disabled={busyId === report.id}
                     onClick={() => void handleResolve(report.id, "dismissed", false)}

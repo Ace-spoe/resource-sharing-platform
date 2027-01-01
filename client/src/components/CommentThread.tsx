@@ -447,6 +447,7 @@ export function CommentThread({
   const [newPage, setNewPage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const canModerate = isModerator || isAdmin;
   const canAccept = Boolean(
@@ -518,60 +519,97 @@ export function CommentThread({
     tag: CommentTag,
     pageNo: number | null
   ) {
-    const res = await apiClient<ApiEnvelope<ResourceComment>>(
-      `/resources/${encodeURIComponent(resourceId)}/comments`,
-      {
-        method: "POST",
-        body: JSON.stringify({ parentId, body, tag, pageNo }),
-      }
-    );
-    setComments((prev) => appendReplyInTree(prev, parentId, res.data));
-    setTotalCount((n) => n + 1);
+    setActionError(null);
+    try {
+      const res = await apiClient<ApiEnvelope<ResourceComment>>(
+        `/resources/${encodeURIComponent(resourceId)}/comments`,
+        {
+          method: "POST",
+          body: JSON.stringify({ parentId, body, tag, pageNo }),
+        }
+      );
+      setComments((prev) => appendReplyInTree(prev, parentId, res.data));
+      setTotalCount((n) => n + 1);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not post reply."
+      );
+      throw err;
+    }
   }
 
   async function handleVote(commentId: string) {
-    const res = await apiClient<ApiEnvelope<{ voted: boolean; upvotesCount: number }>>(
-      `/comments/${encodeURIComponent(commentId)}/vote`,
-      { method: "POST" }
-    );
-    setComments((prev) =>
-      updateCommentInTree(prev, commentId, (node) => ({
-        ...node,
-        viewerHasVoted: res.data.voted,
-        upvotesCount: res.data.upvotesCount,
-      }))
-    );
+    setActionError(null);
+    try {
+      const res = await apiClient<ApiEnvelope<{ voted: boolean; upvotesCount: number }>>(
+        `/comments/${encodeURIComponent(commentId)}/vote`,
+        { method: "POST" }
+      );
+      setComments((prev) =>
+        updateCommentInTree(prev, commentId, (node) => ({
+          ...node,
+          viewerHasVoted: res.data.voted,
+          upvotesCount: res.data.upvotesCount,
+        }))
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not update upvote."
+      );
+    }
   }
 
   async function handleAccept(commentId: string) {
-    const res = await apiClient<ApiEnvelope<{ isAcceptedSolution: boolean }>>(
-      `/comments/${encodeURIComponent(commentId)}/accept`,
-      { method: "PATCH" }
-    );
-    setComments((prev) =>
-      updateCommentInTree(prev, commentId, (node) => ({
-        ...node,
-        isAcceptedSolution: res.data.isAcceptedSolution,
-      }))
-    );
+    setActionError(null);
+    try {
+      const res = await apiClient<ApiEnvelope<{ isAcceptedSolution: boolean }>>(
+        `/comments/${encodeURIComponent(commentId)}/accept`,
+        { method: "PATCH" }
+      );
+      setComments((prev) =>
+        updateCommentInTree(prev, commentId, (node) => ({
+          ...node,
+          isAcceptedSolution: res.data.isAcceptedSolution,
+        }))
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not mark solution."
+      );
+    }
   }
 
   async function handleDelete(commentId: string) {
-    await apiClient(`/comments/${encodeURIComponent(commentId)}`, {
-      method: "DELETE",
-    });
-    await loadComments();
+    setActionError(null);
+    try {
+      await apiClient(`/comments/${encodeURIComponent(commentId)}`, {
+        method: "DELETE",
+      });
+      await loadComments();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not remove comment."
+      );
+    }
   }
 
   async function handleReport(commentId: string, reason: string) {
-    await apiClient("/reports/community", {
-      method: "POST",
-      body: JSON.stringify({
-        targetType: "resource_comment",
-        targetId: commentId,
-        reason,
-      }),
-    });
+    setActionError(null);
+    try {
+      await apiClient("/reports/community", {
+        method: "POST",
+        body: JSON.stringify({
+          targetType: "resource_comment",
+          targetId: commentId,
+          reason,
+        }),
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not submit report."
+      );
+      throw err;
+    }
   }
 
   return (
@@ -687,6 +725,12 @@ export function CommentThread({
           )}
         </div>
       )}
+
+      {actionError ? (
+        <Banner tone="error">
+          <p>{actionError}</p>
+        </Banner>
+      ) : null}
 
       {error ? (
         <Banner tone="error">

@@ -66,6 +66,16 @@ export default function ProfileSettingsPage() {
         setEarnedBadges(
           new Set(res.data.badges.filter((b) => b.earned).map((b) => b.id))
         );
+      } catch (err) {
+        if (!cancelled) {
+          setFeedback({
+            tone: "error",
+            text:
+              err instanceof ApiError
+                ? err.message
+                : "Could not load your current profile and unlocked Badges.",
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

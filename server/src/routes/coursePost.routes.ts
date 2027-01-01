@@ -217,6 +217,7 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
       }
 
       const contributors = [...byUser.values()]
+        .filter((entry) => entry.verifiedUploads > 0)
         .sort((a, b) => {
           if (b.verifiedUploads !== a.verifiedUploads) {
             return b.verifiedUploads - a.verifiedUploads;
@@ -353,7 +354,11 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
             ? stripTakenDownResourceRef(post.fulfilledByResource)?.id ?? null
             : null,
           fulfilledByResource: stripTakenDownResourceRef(post.fulfilledByResource),
-          status: post.status,
+          status:
+            post.status === "fulfilled" &&
+            !stripTakenDownResourceRef(post.fulfilledByResource)
+              ? "open"
+              : post.status,
           upvotesCount: post.upvotesCount,
           commentsCount: post.commentsCount,
           viewerHasVoted: votes.length > 0,
@@ -408,7 +413,12 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
         if (data.linkedResourceId) {
           const linked = await prisma.resource.findUnique({
             where: { id: data.linkedResourceId },
-            select: { id: true, courseId: true, verificationStatus: true },
+            select: {
+              id: true,
+              courseId: true,
+              verificationStatus: true,
+              pageCount: true,
+            },
           });
           if (
             !linked ||
@@ -418,6 +428,18 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
             res.status(404).json({
               success: false,
               message: "Linked Study Resource not found in this course",
+            });
+            return;
+          }
+          if (
+            data.linkedPageNo !== null &&
+            data.linkedPageNo !== undefined &&
+            linked.pageCount &&
+            data.linkedPageNo > linked.pageCount
+          ) {
+            res.status(400).json({
+              success: false,
+              message: `linkedPageNo must be between 1 and ${linked.pageCount}`,
             });
             return;
           }
@@ -596,7 +618,8 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
           requestedExamType: post.requestedExamType,
           fulfilledByResourceId: fulfilledRef?.id ?? null,
           fulfilledByResource: fulfilledRef,
-          status: post.status,
+          status:
+            post.status === "fulfilled" && !fulfilledRef ? "open" : post.status,
           upvotesCount: post.upvotesCount,
           commentsCount: post.commentsCount,
           viewerHasVoted: postVotes.length > 0,
@@ -749,13 +772,11 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
 
         const userId = req.user.id;
         const result = await prisma.$transaction(async (tx) => {
-          const existing = await tx.coursePostVote.findUnique({
-            where: { postId_userId: { postId, userId } },
-            select: { id: true },
+          const removed = await tx.coursePostVote.deleteMany({
+            where: { postId, userId },
           });
 
-          if (existing) {
-            await tx.coursePostVote.delete({ where: { id: existing.id } });
+          if (removed.count > 0) {
             const updated = await tx.coursePost.update({
               where: { id: postId },
               data: { upvotesCount: { decrement: 1 } },
@@ -772,7 +793,17 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
             return { voted: false, upvotesCount: updated.upvotesCount };
           }
 
-          await tx.coursePostVote.create({ data: { postId, userId } });
+          const inserted = await tx.coursePostVote.createMany({
+            data: [{ postId, userId }],
+            skipDuplicates: true,
+          });
+          if (inserted.count === 0) {
+            const current = await tx.coursePost.findUnique({
+              where: { id: postId },
+              select: { upvotesCount: true },
+            });
+            return { voted: true, upvotesCount: current?.upvotesCount ?? 0 };
+          }
           const updated = await tx.coursePost.update({
             where: { id: postId },
             data: { upvotesCount: { increment: 1 } },
@@ -830,15 +861,11 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
 
         const userId = req.user.id;
         const result = await prisma.$transaction(async (tx) => {
-          const existing = await tx.coursePostCommentVote.findUnique({
-            where: { commentId_userId: { commentId, userId } },
-            select: { id: true },
+          const removed = await tx.coursePostCommentVote.deleteMany({
+            where: { commentId, userId },
           });
 
-          if (existing) {
-            await tx.coursePostCommentVote.delete({
-              where: { id: existing.id },
-            });
+          if (removed.count > 0) {
             const updated = await tx.coursePostComment.update({
               where: { id: commentId },
               data: { upvotesCount: { decrement: 1 } },
@@ -855,9 +882,17 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
             return { voted: false, upvotesCount: updated.upvotesCount };
           }
 
-          await tx.coursePostCommentVote.create({
-            data: { commentId, userId },
+          const inserted = await tx.coursePostCommentVote.createMany({
+            data: [{ commentId, userId }],
+            skipDuplicates: true,
           });
+          if (inserted.count === 0) {
+            const current = await tx.coursePostComment.findUnique({
+              where: { id: commentId },
+              select: { upvotesCount: true },
+            });
+            return { voted: true, upvotesCount: current?.upvotesCount ?? 0 };
+          }
           const updated = await tx.coursePostComment.update({
             where: { id: commentId },
             data: { upvotesCount: { increment: 1 } },
@@ -905,7 +940,14 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
 
         const post = await prisma.coursePost.findUnique({
           where: { id: postId },
-          select: { id: true, courseId: true, type: true, status: true },
+          select: {
+            id: true,
+            authorId: true,
+            courseId: true,
+            type: true,
+            status: true,
+            fulfilledByResource: { select: { verificationStatus: true } },
+          },
         });
         if (!post || post.status === "removed") {
           res.status(404).json({ success: false, message: "Post not found" });
@@ -915,6 +957,16 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
           res.status(400).json({
             success: false,
             message: "Only resource_request posts can be fulfilled",
+          });
+          return;
+        }
+        if (
+          post.status === "fulfilled" &&
+          post.fulfilledByResource?.verificationStatus !== "taken_down"
+        ) {
+          res.status(409).json({
+            success: false,
+            message: "This resource request has already been fulfilled",
           });
           return;
         }
@@ -939,6 +991,18 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
           res.status(400).json({
             success: false,
             message: "Fulfilling Study Resource must belong to the same Course",
+          });
+          return;
+        }
+
+        const isPostAuthor = post.authorId === req.user.id;
+        const isResourceUploader = resource.uploaderId === req.user.id;
+        const isMod = await canModerateCourse(prisma, req.user, post.courseId);
+        if (!isPostAuthor && !isResourceUploader && !isMod) {
+          res.status(403).json({
+            success: false,
+            message:
+              "Only the requester, the Study Resource uploader, or a scoped Moderator can fulfill this request",
           });
           return;
         }
@@ -1043,10 +1107,10 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
             authorId: true,
             postId: true,
             isRemoved: true,
-            post: { select: { courseId: true } },
+            post: { select: { courseId: true, status: true } },
           },
         });
-        if (!comment || comment.isRemoved) {
+        if (!comment || comment.isRemoved || comment.post.status === "removed") {
           res.status(404).json({ success: false, message: "Comment not found" });
           return;
         }
@@ -1066,14 +1130,15 @@ export function createCoursePostRouter(deps: CoursePostRouterDeps): Router {
         }
 
         await prisma.$transaction(async (tx) => {
-          await tx.coursePostComment.update({
-            where: { id: commentId },
+          const marked = await tx.coursePostComment.updateMany({
+            where: { id: commentId, isRemoved: false },
             data: {
               isRemoved: true,
               removedById: req.user!.id,
               removedAt: new Date(),
             },
           });
+          if (marked.count === 0) return;
           const post = await tx.coursePost.update({
             where: { id: comment.postId },
             data: { commentsCount: { decrement: 1 } },

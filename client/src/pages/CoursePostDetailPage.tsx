@@ -199,6 +199,7 @@ function PostReplyNode({
             >
               <textarea
                 rows={2}
+                maxLength={2000}
                 value={replyBody}
                 onChange={(e) => setReplyBody(e.target.value)}
                 placeholder="Write a reply..."
@@ -286,6 +287,7 @@ export default function CoursePostDetailPage() {
   const [reportPostOpen, setReportPostOpen] = useState(false);
   const [reportPostReason, setReportPostReason] = useState("");
   const [reportPostSent, setReportPostSent] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const loadPost = useCallback(async () => {
     setLoading(true);
@@ -339,34 +341,49 @@ export default function CoursePostDetailPage() {
   async function handleFulfill(e: FormEvent) {
     e.preventDefault();
     if (!post || !selectedResourceId) return;
-    await apiClient(`/posts/${encodeURIComponent(post.id)}/fulfill`, {
-      method: "POST",
-      body: JSON.stringify({ resourceId: selectedResourceId }),
-    });
-    setFulfillOpen(false);
-    await loadPost();
+    setActionError(null);
+    try {
+      await apiClient(`/posts/${encodeURIComponent(post.id)}/fulfill`, {
+        method: "POST",
+        body: JSON.stringify({ resourceId: selectedResourceId }),
+      });
+      setFulfillOpen(false);
+      await loadPost();
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not fulfill request."
+      );
+    }
   }
 
   async function handleVotePost() {
     if (!post || !isVerified) return;
-    const res = await apiClient<ApiEnvelope<{ voted: boolean; upvotesCount: number }>>(
-      `/posts/${encodeURIComponent(post.id)}/vote`,
-      { method: "POST" }
-    );
-    setPost((prev) =>
-      prev
-        ? {
-            ...prev,
-            viewerHasVoted: res.data.voted,
-            upvotesCount: res.data.upvotesCount,
-          }
-        : prev
-    );
+    setActionError(null);
+    try {
+      const res = await apiClient<ApiEnvelope<{ voted: boolean; upvotesCount: number }>>(
+        `/posts/${encodeURIComponent(post.id)}/vote`,
+        { method: "POST" }
+      );
+      setPost((prev) =>
+        prev
+          ? {
+              ...prev,
+              viewerHasVoted: res.data.voted,
+              upvotesCount: res.data.upvotesCount,
+            }
+          : prev
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not update upvote."
+      );
+    }
   }
 
   async function handleCreateRootReply(e: FormEvent) {
     e.preventDefault();
     if (!post || !replyBody.trim()) return;
+    setActionError(null);
     setSubmitting(true);
     try {
       const res = await apiClient<ApiEnvelope<CoursePostComment>>(
@@ -386,6 +403,10 @@ export default function CoursePostDetailPage() {
           : prev
       );
       setReplyBody("");
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Could not post reply."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -424,6 +445,12 @@ export default function CoursePostDetailPage() {
         <ArrowLeft className="h-4 w-4" strokeWidth={1.6} aria-hidden="true" />
         <span>Back to {post.course?.code ?? "Course"} Q&A</span>
       </Link>
+
+      {actionError ? (
+        <Banner tone="error">
+          <p>{actionError}</p>
+        </Banner>
+      ) : null}
 
       <article className="space-y-4 rounded-xl border border-border bg-surface p-5 sm:p-6">
         <div className="flex items-start gap-4">
@@ -582,7 +609,7 @@ export default function CoursePostDetailPage() {
                   ].join(" ")}
                 >
                   {courseResources.length === 0 ? (
-                    <option value="">No archived resources in this course yet</option>
+                    <option value="">No Study Resources in this Course yet</option>
                   ) : (
                     courseResources.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -647,6 +674,7 @@ export default function CoursePostDetailPage() {
           <form onSubmit={handleCreateRootReply} className="space-y-2.5">
             <textarea
               rows={3}
+              maxLength={2000}
               value={replyBody}
               onChange={(e) => setReplyBody(e.target.value)}
               placeholder="Add an answer, note, or link to help resolve this thread."

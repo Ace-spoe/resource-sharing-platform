@@ -53,6 +53,9 @@ export const SAFE_USER_SELECT = {
   backupEmail: true,
   isAlumnus: true,
   graduationYear: true,
+  bio: true,
+  displayTag: true,
+  avatarConfig: true,
   createdAt: true,
   moderatorScopes: {
     select: MODERATOR_SCOPE_SELECT,

@@ -99,7 +99,7 @@ export const BADGE_CATALOG: readonly BadgeCatalogItem[] = [
     id: "request_fulfiller",
     name: "Gap Filler",
     description: "Closed a missing-exam or Study Resource request.",
-    criteria: "Fulfill 1 resource_request Course Post",
+    criteria: "Fulfill 1 Resource request Course Post",
     icon: "package-check",
     sortOrder: 6,
   },

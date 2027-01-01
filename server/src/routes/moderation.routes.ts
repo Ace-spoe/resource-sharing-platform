@@ -4,6 +4,7 @@ import { env } from "../config/env";
 import { createAuthMiddleware } from "../middleware/auth.middleware";
 import { requireRole } from "../middleware/requireRole";
 import { createRequireVerified } from "../middleware/requireVerified";
+import { evaluateAndAwardBadges } from "../services/badges";
 import {
   buildScopedResourceWhere,
   canModerateResource,
@@ -19,7 +20,12 @@ export interface ModerationRouterDeps {
 
 const HIDDEN = { publicId: true, contentHash: true } as const;
 
-const QUEUE_TABS = ["unverified", "reports", "taken_down"] as const;
+const QUEUE_TABS = [
+  "unverified",
+  "reports",
+  "community_reports",
+  "taken_down",
+] as const;
 type QueueTab = (typeof QUEUE_TABS)[number];
 
 const resourceQueueInclude = {
@@ -49,6 +55,52 @@ const reportQueueInclude = {
       verificationStatus: true,
       courseId: true,
       course: { select: { id: true, code: true, title: true } },
+    },
+  },
+  resourceComment: {
+    select: {
+      id: true,
+      body: true,
+      isRemoved: true,
+      resourceId: true,
+      resource: {
+        select: {
+          id: true,
+          title: true,
+          courseId: true,
+          course: { select: { id: true, code: true, title: true } },
+        },
+      },
+      author: { select: { id: true, name: true } },
+    },
+  },
+  coursePost: {
+    select: {
+      id: true,
+      title: true,
+      body: true,
+      type: true,
+      status: true,
+      courseId: true,
+      course: { select: { id: true, code: true, title: true } },
+      author: { select: { id: true, name: true } },
+    },
+  },
+  coursePostComment: {
+    select: {
+      id: true,
+      body: true,
+      isRemoved: true,
+      postId: true,
+      post: {
+        select: {
+          id: true,
+          title: true,
+          courseId: true,
+          course: { select: { id: true, code: true, title: true } },
+        },
+      },
+      author: { select: { id: true, name: true } },
     },
   },
   reporter: { select: { id: true, name: true } },
@@ -168,6 +220,9 @@ export function createModerationResourceRouter(
           },
         });
 
+        if (updated.uploaderId) {
+          await evaluateAndAwardBadges(prisma, updated.uploaderId);
+        }
         await bumpCourseAiContentVersion(prisma, resource.courseId);
 
         res.json({
@@ -264,6 +319,9 @@ export function createModerationResourceRouter(
           },
         });
 
+        if (updated.uploaderId) {
+          await evaluateAndAwardBadges(prisma, updated.uploaderId);
+        }
         await bumpCourseAiContentVersion(prisma, resource.courseId);
 
         res.json({
@@ -328,6 +386,9 @@ export function createModerationResourceRouter(
           },
         });
 
+        if (updated.uploaderId) {
+          await evaluateAndAwardBadges(prisma, updated.uploaderId);
+        }
         await bumpCourseAiContentVersion(prisma, resource.courseId);
 
         res.json({
@@ -466,7 +527,8 @@ export function createModerationQueueRouter(
         if (!isQueueTab(rawTab)) {
           res.status(400).json({
             success: false,
-            message: "tab must be one of: unverified, reports, taken_down",
+            message:
+              "tab must be one of: unverified, reports, community_reports, taken_down",
           });
           return;
         }
@@ -519,11 +581,69 @@ export function createModerationQueueRouter(
           return;
         }
 
+        if (rawTab === "community_reports") {
+          const courseMatch =
+            scopes.courseIds.length > 0 || scopes.departmentIds.length > 0
+              ? {
+                  OR: [
+                    ...(scopes.courseIds.length > 0
+                      ? [{ courseId: { in: scopes.courseIds } }]
+                      : []),
+                    ...(scopes.departmentIds.length > 0
+                      ? [
+                          {
+                            course: {
+                              departments: {
+                                some: {
+                                  departmentId: { in: scopes.departmentIds },
+                                },
+                              },
+                            },
+                          },
+                        ]
+                      : []),
+                  ],
+                }
+              : { id: { in: [] as string[] } };
+
+          const items = await prisma.report.findMany({
+            where: isAdmin
+              ? { status: "open", targetType: { not: "resource" } }
+              : {
+                  status: "open",
+                  targetType: { not: "resource" },
+                  OR: [
+                    {
+                      targetType: "resource_comment",
+                      resource: buildScopedResourceWhere(scopes),
+                    },
+                    {
+                      targetType: "course_post",
+                      coursePost: courseMatch,
+                    },
+                    {
+                      targetType: "course_post_comment",
+                      coursePostComment: { post: courseMatch },
+                    },
+                  ],
+                },
+            include: reportQueueInclude,
+            orderBy: { createdAt: "desc" },
+          });
+
+          res.json({
+            success: true,
+            data: { tab: rawTab, scopes, items },
+          });
+          return;
+        }
+
         const items = await prisma.report.findMany({
           where: isAdmin
-            ? { status: "open" }
+            ? { status: "open", targetType: "resource" }
             : {
                 status: "open",
+                targetType: "resource",
                 resource: buildScopedResourceWhere(scopes),
               },
           include: reportQueueInclude,

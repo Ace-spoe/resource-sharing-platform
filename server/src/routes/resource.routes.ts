@@ -12,6 +12,7 @@ import type { PrismaClient } from "../db/prisma";
 import { createAuthMiddleware } from "../middleware/auth.middleware";
 import { createRequireVerified } from "../middleware/requireVerified";
 import upload from "../middleware/upload";
+import { evaluateAndAwardBadges } from "../services/badges";
 import { enqueueJob } from "../services/jobQueue";
 import type { AuthUser } from "../types/express";
 import { formatResource } from "../utils/archive";
@@ -47,9 +48,12 @@ const RESOURCE_INCLUDE = {
       },
     },
   },
-  uploader: { select: { id: true, name: true } },
+  uploader: {
+    select: { id: true, name: true, isAlumnus: true, avatarConfig: true },
+  },
   verifiedBy: { select: { id: true, name: true } },
   tags: { select: { tag: { select: { name: true } } } },
+  _count: { select: { comments: { where: { isRemoved: false } } } },
 } as const;
 
 export interface ResourceRouterDeps {
@@ -470,6 +474,7 @@ export function createResourceRouter(deps: ResourceRouterDeps): Router {
         }
 
         if (newResource.verificationStatus !== "taken_down") {
+          await evaluateAndAwardBadges(prisma, req.user.id);
           const canEnqueue =
             typeof (prisma as { job?: { create?: unknown } }).job?.create ===
             "function";
